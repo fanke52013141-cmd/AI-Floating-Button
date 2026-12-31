@@ -72,3 +72,16 @@ export interface Attachment {
   path: string;
   name: string;
 }
+
+export interface ConversationItem {
+  id: string;
+  title: string;
+  href: string;
+  active?: boolean;
+}
+
+export interface HistoryMessage {
+  role: "user" | "assistant";
+  text: string;
+  html?: string;
+}

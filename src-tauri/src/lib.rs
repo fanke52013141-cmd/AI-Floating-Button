@@ -310,6 +310,41 @@ fn new_chat(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn list_conversations(app: AppHandle) -> Result<String, String> {
+    let state = app.state::<AppState>();
+    let token = format!("c{}", state.probe_token.fetch_add(1, Ordering::SeqCst) + 1);
+    let win = app.get_webview_window("deepseek").ok_or("DeepSeek 网页窗口不存在")?;
+    let js = format!(
+        "window.__DSF__ ? window.__DSF__.listConversations({}) : null;",
+        serde_json::to_string(&token).unwrap_or_else(|_| "\"\"".into())
+    );
+    win.eval(js).map_err(|e| e.to_string())?;
+    Ok(token)
+}
+
+#[tauri::command]
+fn open_conversation(app: AppHandle, href: String) -> Result<(), String> {
+    if !href.starts_with("/a/chat/s/") {
+        return Err("对话地址无效".into());
+    }
+    if app
+        .state::<AppState>()
+        .active
+        .lock()
+        .unwrap()
+        .is_some()
+    {
+        return Err("上一轮回复还在进行中，请先停止再切换对话".into());
+    }
+    let win = app.get_webview_window("deepseek").ok_or("DeepSeek 网页窗口不存在")?;
+    let js = format!(
+        "window.__DSF__ ? window.__DSF__.openConversation({}) : null;",
+        serde_json::to_string(&href).unwrap_or_else(|_| "\"\"".into())
+    );
+    win.eval(js).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn probe_page(app: AppHandle) -> Result<String, String> {
     let state = app.state::<AppState>();
     let token = format!("p{}", state.probe_token.fetch_add(1, Ordering::SeqCst) + 1);
@@ -505,6 +540,8 @@ pub fn run() {
             set_mode,
             stop_generation,
             new_chat,
+            list_conversations,
+            open_conversation,
             probe_page,
             pick_file,
             open_external,

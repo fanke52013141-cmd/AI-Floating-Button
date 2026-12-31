@@ -16,7 +16,7 @@
   "use strict";
   if (window.__DSF__) return;
 
-  var VERSION = "1.1.0";
+  var VERSION = "1.2.0";
   var seq = 0;
   var current = null; // { requestId, stopRequested }
   var pendingUpload = null; // payload waiting for CDP file injection
@@ -748,6 +748,142 @@
     return false;
   }
 
+  // ---------------------------------------------------------------- conversations
+  function conversationLinks() {
+    return Array.prototype.slice.call(document.querySelectorAll('a[href^="/a/chat/s/"]')).filter(isVisible);
+  }
+
+  function listConversations(token) {
+    var items = [];
+    var seen = {};
+    conversationLinks().forEach(function (a) {
+      var href = a.getAttribute("href") || "";
+      var m = href.match(/\/a\/chat\/s\/([^/?#]+)/);
+      if (!m) return;
+      if (seen[href]) return;
+      seen[href] = true;
+      var title = textOf(a).replace(/\s+/g, " ").trim();
+      if (!title) title = a.getAttribute("title") || "未命名对话";
+      items.push({
+        id: m[1],
+        title: title.slice(0, 120),
+        href: href,
+        active: location.pathname === href,
+      });
+    });
+    post({ kind: "conversations", token: token || "", items: items });
+    return items.length;
+  }
+
+  async function openConversation(href) {
+    href = String(href || "");
+    if (!/^\/a\/chat\/s\/[^/?#]+$/.test(href)) {
+      post({ kind: "conversation_opened", ok: false, message: "对话地址无效" });
+      return;
+    }
+    if (isGenerating()) {
+      post({ kind: "conversation_opened", ok: false, message: "正在生成回复，请先停止再切换对话" });
+      return;
+    }
+    if (location.pathname !== href) {
+      var target = null;
+      conversationLinks().forEach(function (a) {
+        if (!target && a.getAttribute("href") === href) target = a;
+      });
+      if (!target) {
+        post({ kind: "conversation_opened", ok: false, message: "列表里没有找到这个对话，请刷新列表后重试" });
+        return;
+      }
+      target.click();
+      var started = Date.now();
+      var arrived = false;
+      while (Date.now() - started < 6000) {
+        await sleep(150);
+        if (location.pathname === href) {
+          arrived = true;
+          break;
+        }
+      }
+      if (!arrived) {
+        post({ kind: "conversation_opened", ok: false, message: "切换对话超时，请重试" });
+        return;
+      }
+    }
+    // Wait for the message list to render the selected thread.
+    var waited = 0;
+    while (waited < 2400) {
+      await sleep(120);
+      waited += 120;
+      if (extractHistory().length > 0) break;
+    }
+    await sleep(260);
+    var messages = extractHistory();
+    post({ kind: "conversation_opened", ok: true, href: href, messages: messages });
+  }
+
+  function extractHistory() {
+    var out = [];
+    var wrap = document.querySelector(".ds-virtual-list-visible-items");
+    if (!wrap) return out;
+    var rows = Array.prototype.slice.call(wrap.children);
+    rows.forEach(function (row) {
+      if (!row || !row.querySelectorAll) return;
+      var ans = row.querySelector(".ds-markdown.ds-assistant-message-main-content");
+      if (!ans && /ds-message/.test(classOf(row))) {
+        ans = row.querySelector(".ds-markdown");
+      }
+      if (ans) {
+        var text = String(ans.innerText || "").trim();
+        var html = String(ans.innerHTML || "");
+        if (html.length > 160000) html = html.slice(0, 160000);
+        if (text) out.push({ role: "assistant", text: text, html: html });
+        return;
+      }
+      var txt = String(row.innerText || "").trim();
+      if (txt) out.push({ role: "user", text: txt });
+    });
+    if (out.length > 80) out = out.slice(out.length - 80);
+    return out;
+  }
+
+  function messageDump() {
+    var out = { assistantCount: answerNodes().length, assistant: [], classes: [], tree: [] };
+    try {
+      var marks = answerNodes();
+      out.assistant = marks.slice(-3).map(function (el) {
+        var chain = [];
+        var p = el;
+        for (var k = 0; k < 8 && p; k++) {
+          chain.push({ tag: p.tagName, cls: classOf(p).slice(0, 120) });
+          p = p.parentElement;
+        }
+        return { text: (el.innerText || "").slice(0, 80), chain: chain };
+      });
+      if (marks.length) {
+        var node = marks[marks.length - 1];
+        for (var lvl = 0; lvl < 7 && node; lvl++) {
+          var parent = node.parentElement;
+          if (!parent) break;
+          var kids = Array.prototype.slice.call(parent.children).map(function (c) {
+            return { tag: c.tagName.toLowerCase(), cls: classOf(c).slice(0, 90), text: (c.innerText || "").replace(/\s+/g, " ").slice(0, 50) };
+          }).slice(0, 12);
+          out.tree.push({ level: lvl, parentTag: parent.tagName.toLowerCase(), parentCls: classOf(parent).slice(0, 120), kids: kids });
+          node = parent;
+        }
+      }
+      var all = document.querySelectorAll("[class]");
+      var hints = {};
+      for (var i = 0; i < all.length; i++) {
+        var c = classOf(all[i]);
+        if (/message|user|question|answer|turn|markdown/i.test(c)) {
+          c.split(/\s+/).forEach(function (part) { if (part && /message|user|question|answer|turn|markdown/i.test(part)) hints[part.slice(0, 60)] = true; });
+        }
+      }
+      out.classes = Object.keys(hints).slice(0, 120);
+    } catch (e) {}
+    return out;
+  }
+
   // ---------------------------------------------------------------- probe
   function describeNode(el) {
     return {
@@ -761,6 +897,39 @@
       pressed: el.getAttribute && (el.getAttribute("aria-pressed") || el.getAttribute("aria-checked")),
       text: (el.children && el.children.length === 0) ? textOf(el).slice(0, 40) : "",
     };
+  }
+
+  function sidebarSnapshot() {
+    var out = { links: [], left: [], aside: null, classHints: [] };
+    try {
+      var aside = document.querySelector("aside");
+      if (aside) out.aside = { cls: classOf(aside).slice(0, 160), html: (aside.outerHTML || "").slice(0, 6000) };
+      var links = Array.prototype.slice.call(document.querySelectorAll("a[href]"));
+      out.links = links.slice(0, 40).map(function (a) {
+        var r = a.getBoundingClientRect();
+        return { text: textOf(a).slice(0, 80), href: a.getAttribute("href"), cls: classOf(a).slice(0, 100), rect: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)] };
+      });
+      var nodes = Array.prototype.slice.call(document.querySelectorAll("a, button, li, [role='button'], [role='link'], [class*='history'], [class*='conversation'], [class*='chat'], [class*='sider'], [class*='sidebar']"));
+      out.left = nodes.map(function (el) {
+        var r = el.getBoundingClientRect();
+        var t = textOf(el);
+        return { tag: el.tagName.toLowerCase(), cls: classOf(el).slice(0, 120), text: t.slice(0, 100), aria: ariaOf(el).slice(0, 80), href: el.getAttribute && el.getAttribute("href"), rect: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)] };
+      }).filter(function (x) {
+        return x.rect[2] > 30 && x.rect[3] > 10 && x.rect[3] < 120 && x.rect[0] < 420 && x.rect[0] + x.rect[2] > -20 && (x.text || x.aria || x.href);
+      }).slice(0, 120);
+      var all = Array.prototype.slice.call(document.querySelectorAll("[class]"));
+      var hints = {};
+      all.forEach(function (el) {
+        var c = classOf(el);
+        if (/history|conversation|chat|sider|sidebar|nav|list/i.test(c)) {
+          c.split(/\s+/).forEach(function (part) {
+            if (part && /history|conversation|chat|sider|sidebar|nav|list/i.test(part)) hints[part.slice(0, 60)] = true;
+          });
+        }
+      });
+      out.classHints = Object.keys(hints).slice(0, 120);
+    } catch (e) {}
+    return out;
   }
 
   function probe(token) {
@@ -839,6 +1008,8 @@
         smartSearch: findModeButton("smartSearch") ? describeNode(findModeButton("smartSearch")) : null,
       },
       sendButton: findSendButton() ? describeNode(findSendButton()) : null,
+      sidebar: sidebarSnapshot(),
+      messageDump: messageDump(),
     };
     post({ kind: "probe", token: token, data: data });
   }
@@ -857,6 +1028,8 @@
     filesFailed: filesFailed,
     stop: stop,
     newChat: newChat,
+    listConversations: listConversations,
+    openConversation: openConversation,
     setMode: setMode,
     probe: probe,
     ping: function () { post(healthPayload()); },

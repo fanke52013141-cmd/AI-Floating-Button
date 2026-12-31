@@ -10,6 +10,8 @@ import {
   type Attachment,
   type ChatMessage,
   type ChatState,
+  type ConversationItem,
+  type HistoryMessage,
   type InitialState,
   type PageState,
   type StreamEvent,
@@ -92,9 +94,19 @@ export default function App() {
   const [probeOpen, setProbeOpen] = useState(false);
   const [unread, setUnread] = useState(false);
   const [nearBottom, setNearBottom] = useState(true);
+  const [convOpen, setConvOpen] = useState(false);
+  const [convs, setConvs] = useState<ConversationItem[]>([]);
+  const [convLoading, setConvLoading] = useState(false);
+  const [convError, setConvError] = useState("");
+  const [convSwitching, setConvSwitching] = useState(false);
+  const [convSwitchingHref, setConvSwitchingHref] = useState("");
 
   const expandedRef = useRef(expanded);
   const closingRef = useRef(false);
+  const convOpenRef = useRef(convOpen);
+  const convSwitchingRef = useRef(convSwitching);
+  const convTimeoutRef = useRef<number | null>(null);
+  const switchTimeoutRef = useRef<number | null>(null);
   const toastTimer = useRef<number | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const taRef = useRef<HTMLTextAreaElement | null>(null);
@@ -105,6 +117,14 @@ export default function App() {
   useEffect(() => {
     expandedRef.current = expanded;
   }, [expanded]);
+
+  useEffect(() => {
+    convOpenRef.current = convOpen;
+  }, [convOpen]);
+
+  useEffect(() => {
+    convSwitchingRef.current = convSwitching;
+  }, [convSwitching]);
 
   const showToast = useCallback((message: string, level = "info") => {
     setToast({ message, level, id: Date.now() });
@@ -152,6 +172,52 @@ export default function App() {
       })
     );
     unlisteners.push(
+      listen<{ token: string; items: ConversationItem[] }>("dsf-conversations", (e) => {
+        if (convTimeoutRef.current) {
+          window.clearTimeout(convTimeoutRef.current);
+          convTimeoutRef.current = null;
+        }
+        const items = Array.isArray(e.payload.items) ? e.payload.items : [];
+        setConvs(items);
+        setConvLoading(false);
+        setConvError("");
+      })
+    );
+    unlisteners.push(
+      listen<{ ok: boolean; message?: string; href?: string; messages?: HistoryMessage[] }>(
+        "dsf-conversation-opened",
+        (e) => {
+          if (switchTimeoutRef.current) {
+            window.clearTimeout(switchTimeoutRef.current);
+            switchTimeoutRef.current = null;
+          }
+          setConvSwitching(false);
+          setConvSwitchingHref("");
+          const p = e.payload;
+          if (!p.ok) {
+            blurGuardUntilRef.current = Date.now() + 1200;
+            getCurrentWindow().setFocus().catch(() => {});
+            showToast(p.message || "切换对话失败", "error");
+            return;
+          }
+          const list = Array.isArray(p.messages) ? p.messages : [];
+          const mapped: ChatMessage[] = list.map((m) => ({
+            id: uid("h"),
+            role: m.role === "user" ? "user" : "assistant",
+            text: m.text || "",
+            html: m.role === "assistant" && m.html ? m.html : undefined,
+          }));
+          setChat({ messages: mapped, active: null });
+          setConvs((prev) => prev.map((c) => ({ ...c, active: c.href === p.href })));
+          setConvOpen(false);
+          setNearBottom(true);
+          blurGuardUntilRef.current = Date.now() + 1200;
+          getCurrentWindow().setFocus().catch(() => {});
+          showToast(mapped.length ? "已载入历史对话" : "已切换对话", "info");
+        }
+      )
+    );
+    unlisteners.push(
       listen<boolean>("dsf-expanded", (e) => {
         const next = !!e.payload;
         closingRef.current = false;
@@ -160,6 +226,10 @@ export default function App() {
         if (next) {
           blurGuardUntilRef.current = Date.now() + 650;
           setUnread(false);
+        } else {
+          setConvOpen(false);
+          setConvSwitching(false);
+          setConvSwitchingHref("");
         }
       })
     );
@@ -172,6 +242,14 @@ export default function App() {
 
     return () => {
       disposed = true;
+      if (convTimeoutRef.current) {
+        window.clearTimeout(convTimeoutRef.current);
+        convTimeoutRef.current = null;
+      }
+      if (switchTimeoutRef.current) {
+        window.clearTimeout(switchTimeoutRef.current);
+        switchTimeoutRef.current = null;
+      }
       unlisteners.forEach((p) => p.then((fn) => fn()).catch(() => {}));
     };
   }, [showToast]);
@@ -191,16 +269,19 @@ export default function App() {
     ta.style.height = `${Math.min(ta.scrollHeight, 120)}px`;
   }, [draft, expanded]);
 
-  // escape collapses
+  // escape closes the conversation drawer first, otherwise collapses the panel
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && expandedRef.current) {
-        collapseAnimated();
+      if (e.key !== "Escape" || !expandedRef.current) return;
+      if (convOpenRef.current) {
+        if (!convSwitchingRef.current) setConvOpen(false);
+        return;
       }
+      collapseAnimated();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [convOpen]);
 
   // clicking outside collapses the panel back to the orb (except while the
   // native file picker is open)
@@ -228,6 +309,21 @@ export default function App() {
     const id = requestAnimationFrame(() => scrollToBottom(false));
     return () => cancelAnimationFrame(id);
   }, [chat, expanded, nearBottom]);
+
+  // ------------------------------------------------------------ titlebar drag
+  function onTitlebarPointerDown(e: React.PointerEvent<HTMLElement>) {
+    if (e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (target && target.closest("button")) return;
+    // 拖动会触发窗口失焦事件；屏蔽失焦自动收起，否则刚按下就被缩回悬浮球。
+    blurGuardUntilRef.current = Date.now() + 2000;
+    try {
+      e.preventDefault();
+    } catch {
+      /* ignore */
+    }
+    getCurrentWindow().startDragging().catch(() => {});
+  }
 
   // ------------------------------------------------------------ window actions
   async function handleExpand() {
@@ -303,6 +399,7 @@ export default function App() {
     if (Math.abs(e.clientX - d.x) + Math.abs(e.clientY - d.y) > 5) {
       d.active = false;
       d.moved = true;
+      blurGuardUntilRef.current = Date.now() + 2000;
       getCurrentWindow().startDragging().catch(() => {});
     }
   }
@@ -514,6 +611,67 @@ export default function App() {
     }
   }
 
+  // ------------------------------------------------------------ conversations
+  function requestConversations() {
+    setConvError("");
+    setConvLoading(true);
+    if (convTimeoutRef.current) window.clearTimeout(convTimeoutRef.current);
+    convTimeoutRef.current = window.setTimeout(() => {
+      setConvLoading(false);
+      setConvError("读取对话列表超时，请确认 DeepSeek 网页已连接后重试");
+    }, 4500);
+    invoke("list_conversations").catch((e) => {
+      if (convTimeoutRef.current) {
+        window.clearTimeout(convTimeoutRef.current);
+        convTimeoutRef.current = null;
+      }
+      setConvLoading(false);
+      setConvError(String(e));
+    });
+  }
+
+  function handleOpenConversations() {
+    if (!page.loggedIn) {
+      showToast("请先登录 DeepSeek 再查看对话列表", "error");
+      return;
+    }
+    setConvOpen(true);
+    requestConversations();
+  }
+
+  async function chooseConversation(item: ConversationItem) {
+    if (convSwitching) return;
+    if (chat.active) {
+      showToast("请先等待当前回复结束或停止生成", "info");
+      return;
+    }
+    setConvSwitching(true);
+    setConvSwitchingHref(item.href);
+    // 切换会话时隐藏网页可能会抢焦点，先屏蔽失焦自动收起，完成后再把焦点还给面板。
+    blurGuardUntilRef.current = Date.now() + 13000;
+    if (switchTimeoutRef.current) window.clearTimeout(switchTimeoutRef.current);
+    switchTimeoutRef.current = window.setTimeout(() => {
+      setConvSwitching(false);
+      setConvSwitchingHref("");
+      blurGuardUntilRef.current = Date.now() + 1200;
+      getCurrentWindow().setFocus().catch(() => {});
+      showToast("切换对话超时，请重试", "error");
+    }, 11000);
+    try {
+      await invoke("open_conversation", { href: item.href });
+    } catch (e) {
+      if (switchTimeoutRef.current) {
+        window.clearTimeout(switchTimeoutRef.current);
+        switchTimeoutRef.current = null;
+      }
+      setConvSwitching(false);
+      setConvSwitchingHref("");
+      blurGuardUntilRef.current = Date.now() + 1200;
+      getCurrentWindow().setFocus().catch(() => {});
+      showToast(String(e), "error");
+    }
+  }
+
   async function runProbe() {
     try {
       setProbeData(null);
@@ -595,14 +753,14 @@ export default function App() {
   return (
     <div className={`app${closing ? " closing" : ""}`}>
       <div className="panel">
-        <header className="titlebar" data-tauri-drag-region>
-          <div className="brand" data-tauri-drag-region>
+        <header className="titlebar" onPointerDown={onTitlebarPointerDown}>
+          <div className="brand">
             <span className="brand-logo">
               <WhaleLogo size={34} />
             </span>
             <span className="brand-divider" />
-            <span className="brand-text" data-tauri-drag-region>
-              <span className="brand-name" data-tauri-drag-region>
+            <span className="brand-text">
+              <span className="brand-name">
                 DeepSeek
               </span>
               <span
@@ -615,6 +773,9 @@ export default function App() {
             </span>
           </div>
           <div className="title-actions">
+            <button className="tbtn" title="对话列表" onClick={handleOpenConversations}>
+              <ListIcon />
+            </button>
             <button className="tbtn" title="新建对话" onClick={() => void handleNewChat()}>
               <PlusIcon />
             </button>
@@ -799,6 +960,87 @@ export default function App() {
             </div>
           </div>
         </footer>
+
+        {convOpen && (
+          <div
+            className="conv-overlay"
+            onPointerDown={(e) => {
+              if (e.target === e.currentTarget && !convSwitching) setConvOpen(false);
+            }}
+          >
+            <aside className="conv-drawer">
+              <div className="conv-head">
+                <div className="conv-head-title">
+                  <ListIcon />
+                  <span>对话列表</span>
+                  {!convLoading && <em>{convs.length}</em>}
+                </div>
+                <div className="conv-head-actions">
+                  <button
+                    className={`conv-icon-btn${convLoading ? " spinning" : ""}`}
+                    title="刷新列表"
+                    onClick={() => requestConversations()}
+                    disabled={convLoading || convSwitching}
+                  >
+                    <RefreshIcon />
+                  </button>
+                  <button
+                    className="conv-icon-btn"
+                    title="关闭"
+                    onClick={() => setConvOpen(false)}
+                    disabled={convSwitching}
+                  >
+                    <XIcon />
+                  </button>
+                </div>
+              </div>
+
+              <div className="conv-body">
+                {convLoading && convs.length === 0 && (
+                  <div className="conv-state">
+                    <span className="spinner" />
+                    <span>正在读取 DeepSeek 对话列表…</span>
+                  </div>
+                )}
+                {convError && (
+                  <div className="conv-state error">
+                    <span>{convError}</span>
+                    <button className="conv-retry" onClick={() => requestConversations()}>
+                      重试
+                    </button>
+                  </div>
+                )}
+                {!convLoading && !convError && convs.length === 0 && (
+                  <div className="conv-state">还没有可显示的对话</div>
+                )}
+                {convs.map((c, i) => {
+                  const isSwitching = convSwitching && convSwitchingHref === c.href;
+                  return (
+                    <button
+                      key={c.href}
+                      className={`conv-item${c.active ? " active" : ""}${isSwitching ? " switching" : ""}`}
+                      title={c.title}
+                      disabled={convSwitching}
+                      onClick={() => void chooseConversation(c)}
+                    >
+                      <span className="conv-item-index">{i + 1}</span>
+                      <span className="conv-item-title">{c.title}</span>
+                      {isSwitching ? (
+                        <span className="spinner" />
+                      ) : c.active ? (
+                        <span className="conv-badge">当前</span>
+                      ) : null}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="conv-foot">
+                共 {convs.length} 条对话 · 点击即可切换并载入消息
+              </div>
+            </aside>
+          </div>
+        )}
 
         {toast && (
           <div className={`toast ${toast.level}`} key={toast.id}>
@@ -1014,6 +1256,26 @@ function PowerIcon() {
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
       <path d="M12 3v9" />
       <path d="M7.2 6.6a7.5 7.5 0 1 0 9.6 0" />
+    </svg>
+  );
+}
+
+function ListIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M9 6h11M9 12h11M9 18h11" />
+      <path d="M4 6h.01M4 12h.01M4 18h.01" strokeWidth="2.6" />
+    </svg>
+  );
+}
+
+function RefreshIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M20 11a8 8 0 0 0-14.3-4.3L4 8.5" />
+      <path d="M4 4v4.5h4.5" />
+      <path d="M4 13a8 8 0 0 0 14.3 4.3L20 15.5" />
+      <path d="M20 20v-4.5h-4.5" />
     </svg>
   );
 }

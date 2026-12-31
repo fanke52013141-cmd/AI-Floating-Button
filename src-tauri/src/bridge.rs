@@ -311,6 +311,22 @@ fn handle_page_message(app: &AppHandle, core: &ICoreWebView2, raw: &str) {
             let message = msg.get("message").and_then(|v| v.as_str()).unwrap_or("");
             let _ = app.emit_to("main", "dsf-new-chat-result", json!({"ok": ok, "message": message}));
         }
+        "conversations" => {
+            let token = msg.get("token").and_then(|v| v.as_str()).unwrap_or("");
+            let items = msg.get("items").cloned().unwrap_or(json!([]));
+            let _ = app.emit_to("main", "dsf-conversations", json!({"token": token, "items": items}));
+        }
+        "conversation_opened" => {
+            let ok = msg.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+            let message = msg.get("message").and_then(|v| v.as_str()).unwrap_or("");
+            let href = msg.get("href").and_then(|v| v.as_str()).unwrap_or("");
+            let messages = msg.get("messages").cloned().unwrap_or(json!([]));
+            let _ = app.emit_to(
+                "main",
+                "dsf-conversation-opened",
+                json!({"ok": ok, "message": message, "href": href, "messages": messages}),
+            );
+        }
         _ => {}
     }
 }
