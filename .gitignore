@@ -1,0 +1,13 @@
+# dependencies & build outputs
+node_modules/
+dist/
+src-tauri/target/
+release/DeepSeek-Float-win-x64/
+
+# Tauri generated files
+src-tauri/gen/schemas/
+
+# local logs & scratch files
+*.log
+verify-screen.png
+app-icon-master*.png

@@ -1,0 +1,1081 @@
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Channel, invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import DOMPurify from "dompurify";
+import { marked } from "marked";
+import {
+  EMPTY_PAGE,
+  type ActiveTurn,
+  type Attachment,
+  type ChatMessage,
+  type ChatState,
+  type InitialState,
+  type PageState,
+  type StreamEvent,
+} from "./types";
+
+const DEFAULT_DOC_PROMPT = "请阅读并总结这份文档的主要内容。";
+
+const PHASE_LABEL: Record<string, string> = {
+  preparing: "准备发送…",
+  preparing_upload: "准备上传文档…",
+  syncing_modes: "同步模式开关…",
+  sending: "正在发送…",
+  waiting: "等待 DeepSeek 回复…",
+  thinking: "深度思考中…",
+  answering: "正在生成回复…",
+  streaming: "正在生成回复…",
+};
+
+let uidCounter = 0;
+function uid(prefix = "m"): string {
+  uidCounter += 1;
+  return `${prefix}-${Date.now()}-${uidCounter}`;
+}
+
+function baseName(path: string): string {
+  const parts = path.split(/[\\/]/);
+  return parts[parts.length - 1] || path;
+}
+
+function sanitize(html: string): string {
+  return DOMPurify.sanitize(html, {
+    FORBID_TAGS: [
+      "button",
+      "svg",
+      "style",
+      "script",
+      "iframe",
+      "form",
+      "input",
+      "textarea",
+      "select",
+      "option",
+      "link",
+      "meta",
+      "noscript",
+    ],
+    FORBID_ATTR: ["style", "onerror", "onclick", "onload"],
+  }) as string;
+}
+
+function renderMarkdownLite(text: string): string {
+  try {
+    const html = marked.parse(text, { async: false, gfm: true, breaks: true }) as string;
+    return sanitize(html);
+  } catch {
+    return "";
+  }
+}
+
+function activeLabel(a: ActiveTurn): string {
+  if (a.attachmentState === "uploading") {
+    return `正在上传 ${a.attachmentDetail || "文档"}…`;
+  }
+  if (a.attachmentState === "ready" && a.phase === "preparing_upload") {
+    return "附件已就绪，正在发送…";
+  }
+  return PHASE_LABEL[a.phase] || "处理中…";
+}
+
+export default function App() {
+  const [expanded, setExpanded] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const [page, setPage] = useState<PageState>(EMPTY_PAGE);
+  const [chat, setChat] = useState<ChatState>({ messages: [], active: null });
+  const [draft, setDraft] = useState("");
+  const [attachment, setAttachment] = useState<Attachment | null>(null);
+  const [modeBusy, setModeBusy] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ message: string; level: string; id: number } | null>(null);
+  const [probeData, setProbeData] = useState<unknown>(null);
+  const [probeOpen, setProbeOpen] = useState(false);
+  const [unread, setUnread] = useState(false);
+  const [nearBottom, setNearBottom] = useState(true);
+
+  const expandedRef = useRef(expanded);
+  const closingRef = useRef(false);
+  const toastTimer = useRef<number | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const taRef = useRef<HTMLTextAreaElement | null>(null);
+  const pickingFileRef = useRef(false);
+  const blurGuardUntilRef = useRef(0);
+  const dragRef = useRef({ x: 0, y: 0, active: false, moved: false });
+
+  useEffect(() => {
+    expandedRef.current = expanded;
+  }, [expanded]);
+
+  const showToast = useCallback((message: string, level = "info") => {
+    setToast({ message, level, id: Date.now() });
+    if (toastTimer.current) window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), 3000);
+  }, []);
+
+  // ------------------------------------------------------------ bootstrap + events
+  useEffect(() => {
+    let disposed = false;
+
+    invoke<InitialState>("get_initial_state")
+      .then((st) => {
+        if (disposed) return;
+        setExpanded(st.expanded);
+        setPage(st.page);
+      })
+      .catch(() => {});
+
+    const unlisteners: Promise<UnlistenFn>[] = [];
+    unlisteners.push(
+      listen<PageState>("dsf-page-state", (e) => {
+        setPage(e.payload);
+      })
+    );
+    unlisteners.push(
+      listen<{ level: string; message: string }>("dsf-toast", (e) => {
+        showToast(e.payload.message, e.payload.level);
+      })
+    );
+    unlisteners.push(
+      listen<{ token: string; data: unknown }>("dsf-probe", (e) => {
+        setProbeData(e.payload.data);
+        setProbeOpen(true);
+      })
+    );
+    unlisteners.push(
+      listen<{ ok: boolean; message: string }>("dsf-new-chat-result", (e) => {
+        if (e.payload.ok) {
+          setChat({ messages: [], active: null });
+          showToast("已开启新对话", "info");
+        } else {
+          showToast(e.payload.message || "无法开启新对话", "error");
+        }
+      })
+    );
+    unlisteners.push(
+      listen<boolean>("dsf-expanded", (e) => {
+        const next = !!e.payload;
+        closingRef.current = false;
+        setClosing(false);
+        setExpanded(next);
+        if (next) {
+          blurGuardUntilRef.current = Date.now() + 650;
+          setUnread(false);
+        }
+      })
+    );
+    unlisteners.push(
+      listen("dsf-collapse-start", () => {
+        closingRef.current = true;
+        setClosing(true);
+      })
+    );
+
+    return () => {
+      disposed = true;
+      unlisteners.forEach((p) => p.then((fn) => fn()).catch(() => {}));
+    };
+  }, [showToast]);
+
+  // focus + textarea auto-grow
+  useEffect(() => {
+    if (expanded) {
+      const t = window.setTimeout(() => taRef.current?.focus(), 120);
+      return () => window.clearTimeout(t);
+    }
+  }, [expanded]);
+
+  useEffect(() => {
+    const ta = taRef.current;
+    if (!ta) return;
+    ta.style.height = "auto";
+    ta.style.height = `${Math.min(ta.scrollHeight, 120)}px`;
+  }, [draft, expanded]);
+
+  // escape collapses
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && expandedRef.current) {
+        collapseAnimated();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // clicking outside collapses the panel back to the orb (except while the
+  // native file picker is open)
+  useEffect(() => {
+    const onBlur = () => {
+      if (!expandedRef.current || pickingFileRef.current || Date.now() < blurGuardUntilRef.current) return;
+      window.setTimeout(() => {
+        if (!expandedRef.current || pickingFileRef.current || Date.now() < blurGuardUntilRef.current) return;
+        if (document.hasFocus()) return;
+        collapseAnimated();
+      }, 140);
+    };
+    window.addEventListener("blur", onBlur);
+    return () => window.removeEventListener("blur", onBlur);
+  }, []);
+
+  const scrollToBottom = (smooth = false) => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? "smooth" : "auto" });
+  };
+
+  useEffect(() => {
+    if (!expanded || !nearBottom) return;
+    const id = requestAnimationFrame(() => scrollToBottom(false));
+    return () => cancelAnimationFrame(id);
+  }, [chat, expanded, nearBottom]);
+
+  // ------------------------------------------------------------ window actions
+  async function handleExpand() {
+    try {
+      const v = await invoke<boolean>("expand_window");
+      setExpanded(v);
+      if (v) {
+        blurGuardUntilRef.current = Date.now() + 650;
+        setUnread(false);
+      }
+    } catch (e) {
+      showToast(String(e), "error");
+    }
+  }
+
+  function collapseAnimated() {
+    if (!expandedRef.current || closingRef.current) return;
+    closingRef.current = true;
+    setClosing(true);
+    window.setTimeout(() => {
+      void invoke<boolean>("collapse_window")
+        .then((v) => {
+          if (typeof v === "boolean") setExpanded(v);
+        })
+        .catch(() => {})
+        .finally(() => {
+          closingRef.current = false;
+          setClosing(false);
+        });
+    }, 140);
+  }
+
+  function handleCollapse() {
+    collapseAnimated();
+  }
+
+  async function openDeepSeek() {
+    try {
+      await invoke("show_deepseek");
+    } catch (e) {
+      showToast(String(e), "error");
+    }
+  }
+
+  async function goLogin() {
+    await openDeepSeek();
+    await handleCollapse();
+    showToast("请在 DeepSeek 页面完成登录，登录后点击悬浮图标", "info");
+  }
+
+  async function quitApp() {
+    try {
+      await invoke("quit_app");
+    } catch {
+      /* ignore */
+    }
+  }
+
+  // ------------------------------------------------------------ orb drag / click
+  function onOrbPointerDown(e: React.PointerEvent<HTMLDivElement>) {
+    if (e.button !== 0) return;
+    dragRef.current = { x: e.clientX, y: e.clientY, active: true, moved: false };
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      /* ignore */
+    }
+  }
+
+  function onOrbPointerMove(e: React.PointerEvent<HTMLDivElement>) {
+    const d = dragRef.current;
+    if (!d.active) return;
+    if (Math.abs(e.clientX - d.x) + Math.abs(e.clientY - d.y) > 5) {
+      d.active = false;
+      d.moved = true;
+      getCurrentWindow().startDragging().catch(() => {});
+    }
+  }
+
+  function onOrbPointerUp(e: React.PointerEvent<HTMLDivElement>) {
+    const d = dragRef.current;
+    if (!d.active) return;
+    d.active = false;
+    if (!d.moved && e.button === 0) {
+      void handleExpand();
+    }
+  }
+
+  // ------------------------------------------------------------ modes
+  async function toggleMode(mode: "deepThink" | "smartSearch") {
+    if (!page.loggedIn || !page.composer) {
+      showToast("请先登录 DeepSeek 再切换模式", "error");
+      return;
+    }
+    if (modeBusy) return;
+    const cur = mode === "deepThink" ? page.deepThink : page.smartSearch;
+    const want = !cur;
+    setModeBusy(mode);
+    try {
+      await invoke("set_mode", { mode, value: want });
+    } catch (e) {
+      showToast(String(e), "error");
+      setModeBusy(null);
+      return;
+    }
+    window.setTimeout(() => {
+      setModeBusy((m) => (m === mode ? null : m));
+    }, 1500);
+  }
+
+  // ------------------------------------------------------------ stream events
+  const handleStreamEvent = useCallback((evt: StreamEvent, localId: string) => {
+    if ((evt.type === "done" || evt.type === "error") && !expandedRef.current) {
+      setUnread(true);
+    }
+    setChat((prev) => {
+      const a = prev.active;
+      if (!a || a.localId !== localId) return prev;
+      if (a.requestId && evt.requestId && a.requestId !== evt.requestId) return prev;
+
+      switch (evt.type) {
+        case "accepted":
+          return { ...prev, active: { ...a, requestId: evt.requestId } };
+        case "phase":
+          return { ...prev, active: { ...a, phase: evt.phase } };
+        case "delta":
+          return { ...prev, active: { ...a, answer: a.answer + evt.text } };
+        case "replace":
+          return { ...prev, active: { ...a, answer: evt.text } };
+        case "thinking":
+          return { ...prev, active: { ...a, thinking: a.thinking + evt.text } };
+        case "thinkingReplace":
+          return { ...prev, active: { ...a, thinking: evt.text } };
+        case "attachment":
+          return {
+            ...prev,
+            active: { ...a, attachmentState: evt.state, attachmentDetail: evt.detail },
+          };
+        case "sent":
+          return { ...prev, active: { ...a, phase: "streaming" } };
+        case "stopRequested":
+          return { ...prev, active: { ...a, stopRequested: true } };
+        case "done": {
+          const answer = evt.text || a.answer;
+          const msg: ChatMessage = {
+            id: uid(),
+            role: "assistant",
+            text: answer,
+            html: evt.html || a.html,
+            stopped: evt.stopped,
+            thinking: a.thinking || undefined,
+          };
+          return { messages: [...prev.messages, msg], active: null };
+        }
+        case "error": {
+          const msg: ChatMessage = {
+            id: uid(),
+            role: "assistant",
+            text: "",
+            error: evt.message || "DeepSeek 网页操作失败",
+          };
+          return { messages: [...prev.messages, msg], active: null };
+        }
+        default:
+          return prev;
+      }
+    });
+  }, []);
+
+  // ------------------------------------------------------------ composer actions
+  async function handlePickFile() {
+    if (chat.active) {
+      showToast("请等待当前回复完成后再更换附件", "info");
+      return;
+    }
+    pickingFileRef.current = true;
+    blurGuardUntilRef.current = Date.now() + 60000;
+    try {
+      const p = await invoke<string | null>("pick_file");
+      if (p) setAttachment({ path: p, name: baseName(p) });
+    } catch (e) {
+      showToast(String(e), "error");
+    } finally {
+      pickingFileRef.current = false;
+      blurGuardUntilRef.current = Date.now() + 1500;
+      try {
+        await getCurrentWindow().setFocus();
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+
+  async function handleSend() {
+    if (chat.active) return;
+    if (!page.loggedIn) {
+      showToast("请先登录 DeepSeek", "error");
+      return;
+    }
+    if (!page.composer) {
+      showToast("没有找到 DeepSeek 输入框，请点右上角打开网页查看", "error");
+      return;
+    }
+    let text = draft.trim();
+    const att = attachment;
+    if (!text && !att) return;
+    if (!text && att) text = DEFAULT_DOC_PROMPT;
+
+    const localId = uid("turn");
+    const userMsg: ChatMessage = {
+      id: uid(),
+      role: "user",
+      text,
+      attachmentName: att?.name,
+    };
+    setChat((prev) => ({
+      messages: [...prev.messages, userMsg],
+      active: {
+        requestId: "",
+        localId,
+        phase: att ? "preparing_upload" : "preparing",
+        answer: "",
+        html: "",
+        thinking: "",
+      },
+    }));
+    setDraft("");
+    setAttachment(null);
+    setNearBottom(true);
+
+    const channel = new Channel<StreamEvent>();
+    channel.onmessage = (evt) => handleStreamEvent(evt, localId);
+
+    try {
+      const rid = await invoke<string>("chat_send", {
+        payload: {
+          text,
+          attachmentPath: att?.path ?? null,
+          deepThink: !!page.deepThink,
+          smartSearch: !!page.smartSearch,
+        },
+        onEvent: channel,
+      });
+      setChat((prev) =>
+        prev.active && prev.active.localId === localId
+          ? { ...prev, active: { ...prev.active, requestId: rid } }
+          : prev
+      );
+    } catch (e) {
+      setChat((prev) => {
+        const msgs = prev.messages.filter((m) => m.id !== userMsg.id);
+        return {
+          messages: msgs,
+          active: prev.active?.localId === localId ? null : prev.active,
+        };
+      });
+      setDraft(text === DEFAULT_DOC_PROMPT && att ? "" : text);
+      if (att) setAttachment(att);
+      showToast(String(e), "error");
+    }
+  }
+
+  async function handleStop() {
+    try {
+      await invoke("stop_generation");
+    } catch (e) {
+      showToast(String(e), "error");
+    }
+  }
+
+  async function handleNewChat() {
+    if (chat.active) {
+      showToast("请先等待当前回复结束或停止生成", "info");
+      return;
+    }
+    if (!page.loggedIn) {
+      showToast("请先登录 DeepSeek", "error");
+      return;
+    }
+    try {
+      await invoke("new_chat");
+    } catch (e) {
+      showToast(String(e), "error");
+    }
+  }
+
+  async function runProbe() {
+    try {
+      setProbeData(null);
+      await invoke<string>("probe_page");
+      showToast("正在采集网页结构…", "info");
+    } catch (e) {
+      showToast(String(e), "error");
+    }
+  }
+
+  async function copyProbe() {
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(probeData, null, 2));
+      showToast("诊断信息已复制", "info");
+    } catch {
+      showToast("复制失败，请查看 probe.json", "error");
+    }
+  }
+
+  function onMessagesScroll() {
+    const el = scrollRef.current;
+    if (!el) return;
+    const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+    setNearBottom(dist < 80);
+  }
+
+  function onAnswerClick(e: React.MouseEvent) {
+    const target = e.target as HTMLElement;
+    const a = target.closest("a");
+    if (!a) return;
+    e.preventDefault();
+    const href = a.getAttribute("href") || "";
+    if (/^https?:\/\//i.test(href)) {
+      invoke("open_external", { url: href }).catch(() => {});
+    }
+  }
+
+  function onDraftKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      void handleSend();
+    }
+  }
+
+  // ------------------------------------------------------------ render helpers
+  const connecting = page.adapterVersion === "";
+  const connText = connecting
+    ? "连接中"
+    : !page.loggedIn
+    ? "未登录"
+    : page.generating
+    ? "生成中"
+    : "已连接";
+  const connClass = connecting ? "conn connecting" : !page.loggedIn ? "conn offline" : "conn online";
+
+  const canSend = !chat.active && (draft.trim().length > 0 || !!attachment);
+  const modeDisabled = !page.loggedIn || !page.composer || !!chat.active;
+
+  if (!expanded) {
+    return (
+      <div
+        className="orb-layer"
+        onPointerDown={onOrbPointerDown}
+        onPointerMove={onOrbPointerMove}
+        onPointerUp={onOrbPointerUp}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          void handleExpand();
+        }}
+      >
+        <div className="orb">
+          <WhaleLogo size={64} />
+          {unread && <span className="orb-unread" />}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className={`app${closing ? " closing" : ""}`}>
+      <div className="panel">
+        <header className="titlebar" data-tauri-drag-region>
+          <div className="brand" data-tauri-drag-region>
+            <span className="brand-logo">
+              <WhaleLogo size={34} />
+            </span>
+            <span className="brand-divider" />
+            <span className="brand-text" data-tauri-drag-region>
+              <span className="brand-name" data-tauri-drag-region>
+                DeepSeek
+              </span>
+              <span
+                className={connClass}
+                title={`DeepSeek 网页连接状态：${connText}`}
+                aria-label={`连接状态：${connText}`}
+              >
+                <i />
+              </span>
+            </span>
+          </div>
+          <div className="title-actions">
+            <button className="tbtn" title="新建对话" onClick={() => void handleNewChat()}>
+              <PlusIcon />
+            </button>
+            <button className="tbtn" title="打开 DeepSeek 网页 / 登录" onClick={() => void openDeepSeek()}>
+              <ExternalIcon />
+            </button>
+            <button className="tbtn" title="诊断网页适配（查看匹配到的按钮与输入框）" onClick={() => void runProbe()}>
+              <PulseIcon />
+            </button>
+            <span className="title-sep" />
+            <button className="tbtn" title="收起为悬浮球 (Esc)" onClick={() => void handleCollapse()}>
+              <MinusIcon />
+            </button>
+            <button className="tbtn power" title="退出" onClick={() => void quitApp()}>
+              <PowerIcon />
+            </button>
+          </div>
+        </header>
+
+        <div className="messages-wrap">
+          <div className="messages" ref={scrollRef} onScroll={onMessagesScroll}>
+            {connecting && (
+              <div className="login-banner soft">
+                <div className="login-text">
+                  <b>正在连接 DeepSeek 网页…</b>
+                  <span>首次启动会自动打开登录页，登录后回到这里即可。</span>
+                </div>
+              </div>
+            )}
+
+            {!connecting && !page.loggedIn && (
+              <div className="login-banner">
+                <div className="login-text">
+                  <b>登录 DeepSeek 后开始对话</b>
+                  <span>登录状态会自动保留；本工具不保存你的账号和密码。</span>
+                </div>
+                <button className="login-btn" onClick={() => void goLogin()}>
+                  去登录
+                </button>
+              </div>
+            )}
+
+            {!connecting && page.loggedIn && !page.composer && (
+              <div className="login-banner warn">
+                <div className="login-text">
+                  <b>网页布局可能已更新</b>
+                  <span>没有识别到输入框，请打开网页确认，或运行诊断。</span>
+                </div>
+                <button
+                  className="login-btn"
+                  onClick={() => {
+                    void openDeepSeek();
+                    void runProbe();
+                  }}
+                >
+                  查看
+                </button>
+              </div>
+            )}
+
+            {chat.messages.length === 0 && !chat.active && (
+              <div className="welcome">
+                <div className="welcome-logo">
+                  <WhaleLogo size={72} />
+                </div>
+                <div className="welcome-title">你好，我能帮什么忙吗？</div>
+              </div>
+            )}
+
+            {chat.messages.map((m) => (
+              <MessageItem key={m.id} message={m} onAnswerClick={onAnswerClick} />
+            ))}
+
+            {chat.active && <ActiveMessage turn={chat.active} />}
+
+            <div className="messages-end" />
+          </div>
+
+          {!nearBottom && (
+            <button
+              className="to-bottom"
+              onClick={() => {
+                setNearBottom(true);
+                scrollToBottom(true);
+              }}
+            >
+              回到底部 ↓
+            </button>
+          )}
+        </div>
+
+        <footer className="composer-area">
+          {attachment && (
+            <div className="attach-row">
+              <span className="attach-chip">
+                <FileIcon />
+                <span className="attach-name">{attachment.name}</span>
+                <button
+                  className="attach-x"
+                  title="移除附件"
+                  onClick={() => setAttachment(null)}
+                  disabled={!!chat.active}
+                >
+                  <XIcon />
+                </button>
+              </span>
+            </div>
+          )}
+
+          <div className="composer-wrap">
+            <div className="composer-peek" aria-hidden="true">
+              <span className="peek-bubble b1" />
+              <span className="peek-bubble b2" />
+              <span className="peek-bubble b3" />
+              <span className="peek-whale">
+                <WhaleLogo size={86} />
+              </span>
+            </div>
+
+            <div className="composer">
+            <textarea
+              ref={taRef}
+              className="composer-input"
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={onDraftKeyDown}
+              rows={1}
+              placeholder="给 DeepSeek 发送消息"
+              spellCheck={false}
+              disabled={!!chat.active}
+            />
+
+            <div className="composer-bar">
+              <div className="modes">
+                <button
+                  className={`mode-pill icon-only${page.deepThink ? " on" : ""}${modeBusy === "deepThink" ? " pending" : ""}`}
+                  disabled={modeDisabled || !!modeBusy || (page.loggedIn && !page.deepThinkFound)}
+                  onClick={() => void toggleMode("deepThink")}
+                  aria-label="深度思考"
+                  aria-pressed={!!page.deepThink}
+                  data-tip={page.deepThink ? "深度思考 · 已开启" : "深度思考 · 已关闭"}
+                >
+                  <DeepThinkIcon />
+                </button>
+                <button
+                  className={`mode-pill icon-only${page.smartSearch ? " on" : ""}${modeBusy === "smartSearch" ? " pending" : ""}`}
+                  disabled={modeDisabled || !!modeBusy || (page.loggedIn && !page.smartSearchFound)}
+                  onClick={() => void toggleMode("smartSearch")}
+                  aria-label="联网搜索"
+                  aria-pressed={!!page.smartSearch}
+                  data-tip={page.smartSearch ? "联网搜索 · 已开启" : "联网搜索 · 已关闭"}
+                >
+                  <GlobeIcon />
+                </button>
+              </div>
+
+              <div className="composer-right">
+                <button
+                  className="icon-btn"
+                  title="添加文档（PDF / Word / PPT / 图片等）"
+                  onClick={() => void handlePickFile()}
+                  disabled={!!chat.active}
+                >
+                  <PaperclipIcon />
+                </button>
+                {chat.active ? (
+                  <button className="send-btn stop" title="停止生成" onClick={() => void handleStop()}>
+                    <StopIcon />
+                  </button>
+                ) : (
+                  <button
+                    className="send-btn"
+                    title="发送 (Enter)"
+                    disabled={!canSend}
+                    onClick={() => void handleSend()}
+                  >
+                    <UpIcon />
+                  </button>
+                )}
+              </div>
+            </div>
+            </div>
+          </div>
+        </footer>
+
+        {toast && (
+          <div className={`toast ${toast.level}`} key={toast.id}>
+            {toast.message}
+          </div>
+        )}
+
+        {probeOpen && (
+          <div className="probe-overlay">
+            <div className="probe-card">
+              <div className="probe-head">
+                <b>网页适配诊断</b>
+                <div>
+                  <button onClick={() => void copyProbe()}>复制</button>
+                  <button onClick={() => setProbeOpen(false)}>关闭</button>
+                </div>
+              </div>
+              <pre className="probe-body">
+                {probeData ? JSON.stringify(probeData, null, 2) : "正在采集…"}
+              </pre>
+              <div className="probe-foot">同时保存在本机 app local data / probe.json</div>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------- message views
+
+function MessageItem({
+  message,
+  onAnswerClick,
+}: {
+  message: ChatMessage;
+  onAnswerClick: (e: React.MouseEvent) => void;
+}) {
+  if (message.role === "user") {
+    return (
+      <div className="msg user">
+        {message.attachmentName && (
+          <span className="msg-attach">
+            <FileIcon />
+            {message.attachmentName}
+          </span>
+        )}
+        <span className="msg-user-text">{message.text}</span>
+      </div>
+    );
+  }
+
+  if (message.error) {
+    return (
+      <AssistantRow>
+        <div className="msg assistant error">
+          <span className="err-badge">!</span>
+          <span>{message.error}</span>
+        </div>
+      </AssistantRow>
+    );
+  }
+
+  const thinkBlock = message.thinking ? (
+    <details className="thinking">
+      <summary>
+        <span className="think-spark">
+          <DeepThinkIcon />
+        </span>
+        深度思考过程
+      </summary>
+      <div className="thinking-body">{message.thinking}</div>
+    </details>
+  ) : null;
+
+  if (message.html) {
+    const clean = sanitize(message.html);
+    if (clean.trim()) {
+      return (
+        <AssistantRow>
+          <div className="msg assistant">
+            {thinkBlock}
+            <div className="answer-html" onClick={onAnswerClick} dangerouslySetInnerHTML={{ __html: clean }} />
+          </div>
+        </AssistantRow>
+      );
+    }
+  }
+
+  if (message.text) {
+    const mdHtml = renderMarkdownLite(message.text);
+    if (mdHtml.trim()) {
+      return (
+        <AssistantRow>
+          <div className="msg assistant">
+            {thinkBlock}
+            <div className="answer-html" onClick={onAnswerClick} dangerouslySetInnerHTML={{ __html: mdHtml }} />
+          </div>
+        </AssistantRow>
+      );
+    }
+  }
+
+  return (
+    <AssistantRow>
+      <div className="msg assistant">
+        <span className="plain-note">{message.stopped ? "（已停止生成）" : "（无内容）"}</span>
+      </div>
+    </AssistantRow>
+  );
+}
+
+function AssistantRow({ children }: { children: ReactNode }) {
+  return (
+    <div className="msg-row">
+      <span className="msg-avatar" aria-hidden="true">
+        <WhaleLogo size={34} />
+      </span>
+      {children}
+    </div>
+  );
+}
+
+function ActiveMessage({ turn }: { turn: ActiveTurn }) {
+  const waiting = !turn.answer;
+  return (
+    <AssistantRow>
+      <div className="msg assistant">
+        {turn.thinking && (
+          <details className="thinking" open={!turn.answer}>
+            <summary>
+              <span className="think-spark">
+                <DeepThinkIcon />
+              </span>
+              深度思考过程
+            </summary>
+            <div className="thinking-body">{turn.thinking}</div>
+          </details>
+        )}
+
+        {waiting && (
+          <div className="phase-line">
+            <span className="spinner" />
+            <span>
+              {activeLabel(turn)}
+              {turn.stopRequested ? " · 正在停止…" : ""}
+            </span>
+          </div>
+        )}
+
+        {turn.answer && (
+          <div className="stream-text">
+            {turn.answer}
+            <span className="caret" />
+          </div>
+        )}
+      </div>
+    </AssistantRow>
+  );
+}
+
+// ---------------------------------------------------------------- icons
+
+function WhaleLogo({ size = 24 }: { size?: number }) {
+  return (
+    <span
+      className="whale-logo"
+      style={{ width: size, height: size }}
+      role="img"
+      aria-label="鲸鱼娘"
+    >
+      <img className="whale-body" src="/whale-body.png" alt="" draggable={false} />
+      <img className="whale-bubble" src="/whale-bubble.png" alt="" draggable={false} />
+    </span>
+  );
+}
+
+function PlusIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+      <path d="M12 5v14M5 12h14" />
+    </svg>
+  );
+}
+
+function MinusIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+      <path d="M5 12h14" />
+    </svg>
+  );
+}
+
+function ExternalIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M14 4h6v6M20 4l-9 9" />
+      <path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4" />
+    </svg>
+  );
+}
+
+function PulseIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M3 12h4l2.2-5 4 10 2.2-5H21" />
+    </svg>
+  );
+}
+
+function PowerIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 3v9" />
+      <path d="M7.2 6.6a7.5 7.5 0 1 0 9.6 0" />
+    </svg>
+  );
+}
+
+function DeepThinkIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M9.6 4.4A3.1 3.1 0 0 0 6.7 8a3 3 0 0 0-1.2 5.4 3.1 3.1 0 0 0 2.7 4.7 3 3 0 0 0 3.3 1.5V4.8a2.1 2.1 0 0 0-1.9-.4Z" />
+      <path d="M14.4 4.4A3.1 3.1 0 0 1 17.3 8a3 3 0 0 1 1.2 5.4 3.1 3.1 0 0 1-2.7 4.7 3 3 0 0 1-3.3 1.5V4.8a2.1 2.1 0 0 1 1.9-.4Z" />
+      <path d="M8.4 9.4c1 .2 1.8.8 2.2 1.7M15.6 9.4c-1 .2-1.8.8-2.2 1.7M8.8 14.3c.9 0 1.7.4 2.2 1.1M15.2 14.3c-.9 0-1.7.4-2.2 1.1" />
+    </svg>
+  );
+}
+
+function GlobeIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M3.6 12h16.8" />
+      <path d="M12 3.5c2.5 2.3 3.9 5.3 3.9 8.5s-1.4 6.2-3.9 8.5c-2.5-2.3-3.9-5.3-3.9-8.5s1.4-6.2 3.9-8.5Z" />
+    </svg>
+  );
+}
+
+function PaperclipIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M20.5 11.5 12.2 19.8a5 5 0 0 1-7.1-7.1l8.6-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.4 8.4a1.7 1.7 0 0 1-2.4-2.4l7.6-7.6" />
+    </svg>
+  );
+}
+
+function UpIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M21 3 10.2 13.8" />
+      <path d="M21 3 14.3 21l-4.1-8.2L2 8.7 21 3Z" />
+    </svg>
+  );
+}
+
+function StopIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor">
+      <rect x="7" y="7" width="10" height="10" rx="2" />
+    </svg>
+  );
+}
+
+function FileIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z" />
+      <path d="M14 3v5h5" />
+    </svg>
+  );
+}
+
+function XIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+      <path d="M6 6l12 12M18 6 6 18" />
+    </svg>
+  );
+}
