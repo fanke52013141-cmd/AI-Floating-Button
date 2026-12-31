@@ -165,6 +165,7 @@ export default function App() {
       listen<{ ok: boolean; message: string }>("dsf-new-chat-result", (e) => {
         if (e.payload.ok) {
           setChat({ messages: [], active: null });
+          setNearBottom(true);
           showToast("已开启新对话", "info");
         } else {
           showToast(e.payload.message || "无法开启新对话", "error");
@@ -618,7 +619,7 @@ export default function App() {
     if (convTimeoutRef.current) window.clearTimeout(convTimeoutRef.current);
     convTimeoutRef.current = window.setTimeout(() => {
       setConvLoading(false);
-      setConvError("读取对话列表超时，请确认 DeepSeek 网页已连接后重试");
+      setConvError("读取对话历史超时，请确认 DeepSeek 网页已连接后重试");
     }, 4500);
     invoke("list_conversations").catch((e) => {
       if (convTimeoutRef.current) {
@@ -632,7 +633,7 @@ export default function App() {
 
   function handleOpenConversations() {
     if (!page.loggedIn) {
-      showToast("请先登录 DeepSeek 再查看对话列表", "error");
+      showToast("请先登录 DeepSeek 再查看对话历史", "error");
       return;
     }
     setConvOpen(true);
@@ -773,11 +774,11 @@ export default function App() {
             </span>
           </div>
           <div className="title-actions">
-            <button className="tbtn" title="对话列表" onClick={handleOpenConversations}>
-              <ListIcon />
-            </button>
-            <button className="tbtn" title="新建对话" onClick={() => void handleNewChat()}>
+            <button className="tbtn" title="添加对话" onClick={() => void handleNewChat()}>
               <PlusIcon />
+            </button>
+            <button className="tbtn" title="对话历史" onClick={handleOpenConversations}>
+              <ListIcon />
             </button>
             <button className="tbtn" title="打开 DeepSeek 网页 / 登录" onClick={() => void openDeepSeek()}>
               <ExternalIcon />
@@ -854,15 +855,17 @@ export default function App() {
             <div className="messages-end" />
           </div>
 
-          {!nearBottom && (
+          {!nearBottom && (chat.messages.length > 0 || chat.active) && (
             <button
               className="to-bottom"
+              title="回到底部"
+              aria-label="回到底部"
               onClick={() => {
                 setNearBottom(true);
                 scrollToBottom(true);
               }}
             >
-              回到底部 ↓
+              <ChevronDownIcon />
             </button>
           )}
         </div>
@@ -972,8 +975,7 @@ export default function App() {
               <div className="conv-head">
                 <div className="conv-head-title">
                   <ListIcon />
-                  <span>对话列表</span>
-                  {!convLoading && <em>{convs.length}</em>}
+                  <span>对话历史</span>
                 </div>
                 <div className="conv-head-actions">
                   <button
@@ -999,7 +1001,7 @@ export default function App() {
                 {convLoading && convs.length === 0 && (
                   <div className="conv-state">
                     <span className="spinner" />
-                    <span>正在读取 DeepSeek 对话列表…</span>
+                    <span>正在读取 DeepSeek 对话历史…</span>
                   </div>
                 )}
                 {convError && (
@@ -1033,10 +1035,6 @@ export default function App() {
                     </button>
                   );
                 })}
-              </div>
-
-              <div className="conv-foot">
-                共 {convs.length} 条对话 · 点击即可切换并载入消息
               </div>
             </aside>
           </div>
@@ -1265,6 +1263,14 @@ function ListIcon() {
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
       <path d="M9 6h11M9 12h11M9 18h11" />
       <path d="M4 6h.01M4 12h.01M4 18h.01" strokeWidth="2.6" />
+    </svg>
+  );
+}
+
+function ChevronDownIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M6 9l6 6 6-6" />
     </svg>
   );
 }

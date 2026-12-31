@@ -839,14 +839,30 @@ button:disabled {
 .to-bottom {
   position: absolute;
   left: 50%;
-  bottom: 10px;
+  bottom: 12px;
   transform: translateX(-50%);
-  padding: 5px 12px;
-  border-radius: 999px;
-  background: rgba(216, 166, 50, 0.94);
-  color: #fff;
-  font-size: 11px;
-  box-shadow: 0 3px 10px rgba(160, 115, 30, 0.28);
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(145deg, #f0c250 0%, #e3ad38 100%);
+  color: #fffdf6;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  box-shadow: 0 4px 10px rgba(160, 115, 30, 0.32);
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+.to-bottom:hover {
+  transform: translateX(-50%) translateY(-1px);
+  box-shadow: 0 5px 12px rgba(160, 115, 30, 0.38);
+}
+
+.to-bottom svg {
+  width: 18px;
+  height: 18px;
 }
 
 /* ---------------------------------------------------------------- composer */
@@ -1340,17 +1356,6 @@ button:disabled {
   color: #b17d1d;
 }
 
-.conv-head-title em {
-  font-style: normal;
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 1;
-  padding: 3px 7px;
-  border-radius: 999px;
-  background: #ffe39a;
-  color: #7a5312;
-}
-
 .conv-head-actions {
   display: flex;
   align-items: center;
@@ -1526,17 +1531,6 @@ button:disabled {
   font-weight: 700;
   line-height: 1.5;
   letter-spacing: 0.2px;
-}
-
-.conv-foot {
-  flex: none;
-  padding: 8px 12px 10px;
-  border-top: 1px solid #f2e2b8;
-  background: rgba(255, 247, 226, 0.75);
-  color: #9a8355;
-  font-size: 11px;
-  line-height: 1.4;
-  text-align: center;
 }
 
 @keyframes conv-in {
