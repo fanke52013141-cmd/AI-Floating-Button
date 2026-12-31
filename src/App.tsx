@@ -881,29 +881,29 @@ export default function App() {
       <div className="panel">
         <header className="titlebar" onPointerDown={onTitlebarPointerDown}>
           <div className="brand">
-            <span className={`brand-logo ${connClass}`} data-tip={connText} aria-label={`连接状态：${connText}`}>
+            <span className={`brand-logo ${connClass}`} aria-label={`连接状态：${connText}`}>
               <WhaleLogo size={40} status={mascotStatus} />
             </span>
             <div className="brand-actions">
-              <button className="tbtn" data-tip="新开悬浮窗" aria-label="新开悬浮窗" onClick={() => void handleCreatePanel()}>
+              <button className="tbtn" aria-label="新开悬浮窗" onClick={() => void handleCreatePanel()}>
                 <NewWindowIcon />
               </button>
-              <button className="tbtn" data-tip="全部悬浮窗均匀展开" aria-label="全部悬浮窗均匀展开" onClick={() => void handleExpandAll()}>
+              <button className="tbtn" aria-label="全部悬浮窗均匀展开" onClick={() => void handleExpandAll()}>
                 <ExpandAllIcon />
               </button>
-              <button className="tbtn" data-tip="全部悬浮窗均匀折叠" aria-label="全部悬浮窗均匀折叠" onClick={() => void handleCollapseAll()}>
+              <button className="tbtn" aria-label="全部悬浮窗均匀折叠" onClick={() => void handleCollapseAll()}>
                 <CollapseAllIcon />
               </button>
             </div>
           </div>
           <div className="title-actions">
-            <button className="tbtn" data-tip="对话历史" aria-label="对话历史" onClick={handleOpenConversations}>
+            <button className="tbtn" aria-label="对话历史" onClick={handleOpenConversations}>
               <ListIcon />
             </button>
-            <button className="tbtn" data-tip="最小化为悬浮球" aria-label="最小化为悬浮球" onClick={collapseAnimated}>
+            <button className="tbtn" aria-label="最小化为悬浮球" onClick={collapseAnimated}>
               <MinusIcon />
             </button>
-            <button className="tbtn power" data-tip="退出悬浮助手" aria-label="退出悬浮助手" onClick={() => void quitApp()}>
+            <button className="tbtn power" aria-label="退出悬浮助手" onClick={() => void quitApp()}>
               <PowerIcon />
             </button>
           </div>
@@ -946,7 +946,7 @@ export default function App() {
                 <div className="welcome-logo">
                   <WhaleLogo size={72} />
                 </div>
-                <div className="welcome-title">你好，我能帮什么忙吗？</div>
+                <div className="welcome-title">主人，有何吩咐？</div>
               </div>
             )}
 
@@ -962,7 +962,6 @@ export default function App() {
           {!nearBottom && (chat.messages.length > 0 || chat.active) && (
             <button
               className="to-bottom"
-              data-tip="回到底部"
               aria-label="回到底部"
               onClick={() => {
                 setNearBottom(true);
@@ -982,7 +981,7 @@ export default function App() {
                 <span className="attach-name">{attachment.name}</span>
                 <button
                   className="attach-x"
-                  title="移除附件"
+                  aria-label="移除附件"
                   onClick={() => setAttachment(null)}
                   disabled={!!chat.active}
                 >
@@ -1023,7 +1022,6 @@ export default function App() {
                   onClick={() => void toggleMode("deepThink")}
                   aria-label="深度思考"
                   aria-pressed={!!page.deepThink}
-                  data-tip={page.deepThink ? "深度思考 · 已开启" : "深度思考 · 已关闭"}
                 >
                   <DeepThinkIcon />
                 </button>
@@ -1033,7 +1031,6 @@ export default function App() {
                   onClick={() => void toggleMode("smartSearch")}
                   aria-label="联网搜索"
                   aria-pressed={!!page.smartSearch}
-                  data-tip={page.smartSearch ? "联网搜索 · 已开启" : "联网搜索 · 已关闭"}
                 >
                   <GlobeIcon />
                 </button>
@@ -1042,7 +1039,6 @@ export default function App() {
               <div className="composer-right">
                 <button
                   className="icon-btn"
-                  data-tip="添加文档（PDF / Word / PPT / 图片等）"
                   aria-label="添加文档"
                   onClick={() => void handlePickFile()}
                   disabled={!!chat.active}
@@ -1050,13 +1046,12 @@ export default function App() {
                   <PaperclipIcon />
                 </button>
                 {chat.active ? (
-                  <button className="send-btn stop" data-tip="停止生成" aria-label="停止生成" onClick={() => void handleStop()}>
+                  <button className="send-btn stop" aria-label="停止生成" onClick={() => void handleStop()}>
                     <StopIcon />
                   </button>
                 ) : (
                   <button
                     className="send-btn"
-                    data-tip="发送（Enter）"
                     aria-label="发送"
                     disabled={!canSend}
                     onClick={() => void handleSend()}
@@ -1086,7 +1081,7 @@ export default function App() {
                 <div className="conv-head-actions">
                   <button
                     className={`conv-icon-btn${convLoading ? " spinning" : ""}`}
-                    title="刷新列表"
+                    aria-label="刷新列表"
                     onClick={() => requestConversations()}
                     disabled={convLoading || convSwitching}
                   >
@@ -1094,7 +1089,7 @@ export default function App() {
                   </button>
                   <button
                     className="conv-icon-btn"
-                    title="关闭"
+                    aria-label="关闭"
                     onClick={() => setConvOpen(false)}
                     disabled={convSwitching}
                   >
@@ -1331,8 +1326,9 @@ function WhaleLogo({
 function NewWindowIcon() {
   return (
     <svg viewBox="0 0 24 24" fill="none">
-      <g stroke="#49341f" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M7 18.5 3 21V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4v7.5a4 4 0 0 1-4 4Z M9 10.75h6m-3-3v6" />
+      <g stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M21 15a2 2 0 0 1-2 2H7.2L3.5 20.6V5a2 2 0 0 1 2-2h13.5a2 2 0 0 1 2 2Z" />
+        <path d="M12 7.2v6M9 10.2h6" />
       </g>
     </svg>
   );
@@ -1341,11 +1337,11 @@ function NewWindowIcon() {
 function ExpandAllIcon() {
   return (
     <svg viewBox="0 0 24 24" fill="none">
-      <g stroke="#49341f" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-        <rect x="3" y="3" width="7" height="7" rx="1.8" />
-        <rect x="3" y="14" width="7" height="7" rx="1.8" />
-        <rect x="14" y="3" width="7" height="7" rx="1.8" />
-        <rect x="14" y="14" width="7" height="7" rx="1.8" />
+      <g stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+        <rect x="3.3" y="3.3" width="6.8" height="6.8" rx="1.8" />
+        <rect x="13.9" y="3.3" width="6.8" height="6.8" rx="1.8" />
+        <rect x="3.3" y="13.9" width="6.8" height="6.8" rx="1.8" />
+        <rect x="13.9" y="13.9" width="6.8" height="6.8" rx="1.8" />
       </g>
     </svg>
   );
@@ -1354,9 +1350,9 @@ function ExpandAllIcon() {
 function CollapseAllIcon() {
   return (
     <svg viewBox="0 0 24 24" fill="none">
-      <g stroke="#49341f" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-        <path d="m7 4 5 4.5L17 4M3 12h18M7 20l5-4.5 5 4.5" />
-      </g>
+      <rect className="icon-card-back" x="8.4" y="3.2" width="12" height="12" rx="2.8" />
+      <rect className="icon-card-front" x="3.3" y="7.3" width="12.8" height="12.8" rx="2.8" />
+      <path d="M7.7 13.7h4" />
     </svg>
   );
 }
