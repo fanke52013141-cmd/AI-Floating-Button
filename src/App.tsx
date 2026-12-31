@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import DOMPurify from "dompurify";
 import { marked } from "marked";
@@ -13,6 +13,7 @@ import {
   type ConversationItem,
   type HistoryMessage,
   type InitialState,
+  type PanelInfo,
   type PageState,
   type StreamEvent,
 } from "./types";
@@ -83,6 +84,9 @@ function activeLabel(a: ActiveTurn): string {
 
 export default function App() {
   const [expanded, setExpanded] = useState(false);
+  const [panelId, setPanelId] = useState("main");
+  const [directory, setDirectory] = useState<PanelInfo[]>([]);
+  const [directoryOpen, setDirectoryOpen] = useState(false);
   const [closing, setClosing] = useState(false);
   const [page, setPage] = useState<PageState>(EMPTY_PAGE);
   const [chat, setChat] = useState<ChatState>({ messages: [], active: null });
@@ -113,6 +117,10 @@ export default function App() {
   const pickingFileRef = useRef(false);
   const blurGuardUntilRef = useRef(0);
   const dragRef = useRef({ x: 0, y: 0, active: false, moved: false });
+  const directoryOpenRef = useRef(false);
+  const directoryHideTimerRef = useRef<number | null>(null);
+  const orbLayerRef = useRef<HTMLDivElement | null>(null);
+  const directoryPointerRef = useRef({ x: 0, y: 0 });
 
   useEffect(() => {
     expandedRef.current = expanded;
@@ -136,36 +144,41 @@ export default function App() {
   useEffect(() => {
     let disposed = false;
 
-    invoke<InitialState>("get_initial_state")
-      .then((st) => {
-        if (disposed) return;
-        setExpanded(st.expanded);
-        setPage(st.page);
-      })
-      .catch(() => {});
-
+    const panelWindow = getCurrentWindow();
     const unlisteners: Promise<UnlistenFn>[] = [];
     unlisteners.push(
-      listen<PageState>("dsf-page-state", (e) => {
+      panelWindow.listen<PanelInfo[]>("dsf-directory", (e) => {
+        setDirectory(Array.isArray(e.payload) ? e.payload : []);
+      })
+    );
+    unlisteners.push(
+      panelWindow.listen<boolean>("dsf-orb-directory", (e) => {
+        directoryOpenRef.current = !!e.payload;
+        setDirectoryOpen(!!e.payload);
+      })
+    );
+    unlisteners.push(
+      panelWindow.listen<PageState>("dsf-page-state", (e) => {
         setPage(e.payload);
       })
     );
     unlisteners.push(
-      listen<{ level: string; message: string }>("dsf-toast", (e) => {
+      panelWindow.listen<{ level: string; message: string }>("dsf-toast", (e) => {
         showToast(e.payload.message, e.payload.level);
       })
     );
     unlisteners.push(
-      listen<{ token: string; data: unknown }>("dsf-probe", (e) => {
+      panelWindow.listen<{ token: string; data: unknown }>("dsf-probe", (e) => {
         setProbeData(e.payload.data);
         setProbeOpen(true);
       })
     );
     unlisteners.push(
-      listen<{ ok: boolean; message: string }>("dsf-new-chat-result", (e) => {
+      panelWindow.listen<{ ok: boolean; message: string }>("dsf-new-chat-result", (e) => {
         if (e.payload.ok) {
           setChat({ messages: [], active: null });
           setNearBottom(true);
+          invoke("update_panel_title", { title: "新对话" }).catch(() => {});
           showToast("已开启新对话", "info");
         } else {
           showToast(e.payload.message || "无法开启新对话", "error");
@@ -173,7 +186,7 @@ export default function App() {
       })
     );
     unlisteners.push(
-      listen<{ token: string; items: ConversationItem[] }>("dsf-conversations", (e) => {
+      panelWindow.listen<{ token: string; items: ConversationItem[] }>("dsf-conversations", (e) => {
         if (convTimeoutRef.current) {
           window.clearTimeout(convTimeoutRef.current);
           convTimeoutRef.current = null;
@@ -185,7 +198,7 @@ export default function App() {
       })
     );
     unlisteners.push(
-      listen<{ ok: boolean; message?: string; href?: string; messages?: HistoryMessage[] }>(
+      panelWindow.listen<{ ok: boolean; message?: string; href?: string; messages?: HistoryMessage[] }>(
         "dsf-conversation-opened",
         (e) => {
           if (switchTimeoutRef.current) {
@@ -219,7 +232,7 @@ export default function App() {
       )
     );
     unlisteners.push(
-      listen<boolean>("dsf-expanded", (e) => {
+      panelWindow.listen<boolean>("dsf-expanded", (e) => {
         const next = !!e.payload;
         closingRef.current = false;
         setClosing(false);
@@ -228,6 +241,9 @@ export default function App() {
           blurGuardUntilRef.current = Date.now() + 650;
           setUnread(false);
         } else {
+          cancelOrbDirectoryHide();
+          directoryOpenRef.current = false;
+          setDirectoryOpen(false);
           setConvOpen(false);
           setConvSwitching(false);
           setConvSwitchingHref("");
@@ -235,14 +251,29 @@ export default function App() {
       })
     );
     unlisteners.push(
-      listen("dsf-collapse-start", () => {
+      panelWindow.listen("dsf-collapse-start", () => {
         closingRef.current = true;
         setClosing(true);
       })
     );
 
+    // Read the native state only after every listener is ready. Dynamic windows
+    // can be expanded before React mounts; this prevents a missed early event
+    // from leaving an orb inside a panel-sized window.
+    Promise.all(unlisteners)
+      .then(() => invoke<InitialState>("get_initial_state"))
+      .then((st) => {
+        if (disposed) return;
+        setPanelId(st.id);
+        setExpanded(st.expanded);
+        setPage(st.page);
+        setDirectory(st.directory || []);
+      })
+      .catch(() => {});
+
     return () => {
       disposed = true;
+      cancelOrbDirectoryHide();
       if (convTimeoutRef.current) {
         window.clearTimeout(convTimeoutRef.current);
         convTimeoutRef.current = null;
@@ -284,21 +315,7 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [convOpen]);
 
-  // clicking outside collapses the panel back to the orb (except while the
-  // native file picker is open)
-  useEffect(() => {
-    const onBlur = () => {
-      if (!expandedRef.current || pickingFileRef.current || Date.now() < blurGuardUntilRef.current) return;
-      window.setTimeout(() => {
-        if (!expandedRef.current || pickingFileRef.current || Date.now() < blurGuardUntilRef.current) return;
-        if (document.hasFocus()) return;
-        collapseAnimated();
-      }, 140);
-    };
-    window.addEventListener("blur", onBlur);
-    return () => window.removeEventListener("blur", onBlur);
-  }, []);
-
+  // 多窗口同时展开时不能因焦点切换而自动收起；Esc 仍可收起当前窗口。
   const scrollToBottom = (smooth = false) => {
     const el = scrollRef.current;
     if (!el) return;
@@ -328,6 +345,8 @@ export default function App() {
 
   // ------------------------------------------------------------ window actions
   async function handleExpand() {
+    cancelOrbDirectoryHide();
+    directoryOpenRef.current = false;
     try {
       const v = await invoke<boolean>("expand_window");
       setExpanded(v);
@@ -359,6 +378,83 @@ export default function App() {
 
   function handleCollapse() {
     collapseAnimated();
+  }
+
+  async function handleCreatePanel() {
+    try {
+      await invoke<string>("create_panel");
+    } catch (e) {
+      showToast(String(e), "error");
+    }
+  }
+
+  async function handleExpandAll() {
+    try {
+      await invoke("expand_all_panels");
+    } catch (e) {
+      showToast(String(e), "error");
+    }
+  }
+
+  async function handleCollapseAll() {
+    try {
+      await invoke("collapse_all_panels");
+    } catch (e) {
+      showToast(String(e), "error");
+    }
+  }
+
+  async function handleOpenPanel(id: string) {
+    try {
+      if (panelId === "main") {
+        cancelOrbDirectoryHide();
+        directoryOpenRef.current = false;
+        await invoke("hide_orb_directory");
+      }
+      await invoke("open_panel", { id });
+    } catch (e) {
+      showToast(String(e), "error");
+    }
+  }
+
+  function cancelOrbDirectoryHide() {
+    if (directoryHideTimerRef.current !== null) {
+      window.clearTimeout(directoryHideTimerRef.current);
+      directoryHideTimerRef.current = null;
+    }
+  }
+
+  function trackDirectoryPointer(e: React.PointerEvent<HTMLDivElement>) {
+    directoryPointerRef.current = { x: e.screenX, y: e.screenY };
+    cancelOrbDirectoryHide();
+  }
+
+  function showOrbDirectory(e: React.PointerEvent<HTMLDivElement>) {
+    trackDirectoryPointer(e);
+    if (directory.length > 1 && !directoryOpenRef.current) {
+      directoryOpenRef.current = true;
+      invoke("show_orb_directory").catch((error) => {
+        directoryOpenRef.current = false;
+        setDirectoryOpen(false);
+        showToast(String(error), "error");
+      });
+    }
+  }
+
+  function hideOrbDirectory(e: React.PointerEvent<HTMLDivElement>) {
+    directoryPointerRef.current = { x: e.screenX, y: e.screenY };
+    cancelOrbDirectoryHide();
+    if (!directoryOpenRef.current) return;
+    const { x, y } = directoryPointerRef.current;
+    directoryHideTimerRef.current = window.setTimeout(() => {
+      directoryHideTimerRef.current = null;
+      const element = document.elementFromPoint(x - window.screenX, y - window.screenY);
+      if (element && orbLayerRef.current?.contains(element)) {
+        return;
+      }
+      directoryOpenRef.current = false;
+      invoke("hide_orb_directory").catch(() => {});
+    }, 240);
   }
 
   async function openDeepSeek() {
@@ -533,6 +629,10 @@ export default function App() {
     const att = attachment;
     if (!text && !att) return;
     if (!text && att) text = DEFAULT_DOC_PROMPT;
+    if (chat.messages.length === 0) {
+      const title = att && text === DEFAULT_DOC_PROMPT ? att.name : text;
+      invoke("update_panel_title", { title }).catch(() => {});
+    }
 
     const localId = uid("turn");
     const userMsg: ChatMessage = {
@@ -648,6 +748,7 @@ export default function App() {
     }
     setConvSwitching(true);
     setConvSwitchingHref(item.href);
+    invoke("update_panel_title", { title: item.title }).catch(() => {});
     // 切换会话时隐藏网页可能会抢焦点，先屏蔽失焦自动收起，完成后再把焦点还给面板。
     blurGuardUntilRef.current = Date.now() + 13000;
     if (switchTimeoutRef.current) window.clearTimeout(switchTimeoutRef.current);
@@ -727,6 +828,7 @@ export default function App() {
     ? "生成中"
     : "已连接";
   const connClass = connecting ? "conn connecting" : !page.loggedIn ? "conn offline" : "conn online";
+  const mascotStatus = connecting ? "connecting" : page.loggedIn ? "online" : "offline";
 
   const canSend = !chat.active && (draft.trim().length > 0 || !!attachment);
   const modeDisabled = !page.loggedIn || !page.composer || !!chat.active;
@@ -734,17 +836,40 @@ export default function App() {
   if (!expanded) {
     return (
       <div
-        className="orb-layer"
-        onPointerDown={onOrbPointerDown}
-        onPointerMove={onOrbPointerMove}
-        onPointerUp={onOrbPointerUp}
-        onContextMenu={(e) => {
-          e.preventDefault();
-          void handleExpand();
-        }}
-      >
-        <div className="orb">
-          <WhaleLogo size={64} />
+      ref={orbLayerRef}
+      className={`orb-layer${directoryOpen ? " has-directory" : ""}`}
+      onPointerEnter={trackDirectoryPointer}
+      onPointerMove={trackDirectoryPointer}
+      onPointerLeave={hideOrbDirectory}
+    >
+        {directoryOpen && (
+          <section className="orb-directory" aria-label="悬浮对话目录">
+            <div className="orb-directory-head">
+              <span>悬浮对话</span>
+            </div>
+            <div className="orb-directory-list">
+              {directory.map((item, index) => (
+                <button key={item.id} className="orb-directory-item" onClick={() => void handleOpenPanel(item.id)}>
+                  <span className="directory-index">{index + 1}</span>
+                  <span className={`directory-status${item.connected ? " online" : ""}`} />
+                  <span className="directory-title">{item.title}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+        <div
+          className="orb"
+          onPointerEnter={showOrbDirectory}
+          onPointerDown={onOrbPointerDown}
+          onPointerMove={onOrbPointerMove}
+          onPointerUp={onOrbPointerUp}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            void handleExpand();
+          }}
+        >
+          <WhaleLogo size={96} status={mascotStatus} />
           {unread && <span className="orb-unread" />}
         </div>
       </div>
@@ -756,41 +881,29 @@ export default function App() {
       <div className="panel">
         <header className="titlebar" onPointerDown={onTitlebarPointerDown}>
           <div className="brand">
-            <span className="brand-logo">
-              <WhaleLogo size={34} />
+            <span className={`brand-logo ${connClass}`} data-tip={connText} aria-label={`连接状态：${connText}`}>
+              <WhaleLogo size={40} status={mascotStatus} />
             </span>
-            <span className="brand-divider" />
-            <span className="brand-text">
-              <span className="brand-name">
-                DeepSeek
-              </span>
-              <span
-                className={connClass}
-                title={`DeepSeek 网页连接状态：${connText}`}
-                aria-label={`连接状态：${connText}`}
-              >
-                <i />
-              </span>
-            </span>
+            <div className="brand-actions">
+              <button className="tbtn" data-tip="新开悬浮窗" aria-label="新开悬浮窗" onClick={() => void handleCreatePanel()}>
+                <NewWindowIcon />
+              </button>
+              <button className="tbtn" data-tip="全部悬浮窗均匀展开" aria-label="全部悬浮窗均匀展开" onClick={() => void handleExpandAll()}>
+                <ExpandAllIcon />
+              </button>
+              <button className="tbtn" data-tip="全部悬浮窗均匀折叠" aria-label="全部悬浮窗均匀折叠" onClick={() => void handleCollapseAll()}>
+                <CollapseAllIcon />
+              </button>
+            </div>
           </div>
           <div className="title-actions">
-            <button className="tbtn" title="添加对话" onClick={() => void handleNewChat()}>
-              <PlusIcon />
-            </button>
-            <button className="tbtn" title="对话历史" onClick={handleOpenConversations}>
+            <button className="tbtn" data-tip="对话历史" aria-label="对话历史" onClick={handleOpenConversations}>
               <ListIcon />
             </button>
-            <button className="tbtn" title="打开 DeepSeek 网页 / 登录" onClick={() => void openDeepSeek()}>
-              <ExternalIcon />
-            </button>
-            <button className="tbtn" title="诊断网页适配（查看匹配到的按钮与输入框）" onClick={() => void runProbe()}>
-              <PulseIcon />
-            </button>
-            <span className="title-sep" />
-            <button className="tbtn" title="收起为悬浮球 (Esc)" onClick={() => void handleCollapse()}>
+            <button className="tbtn" data-tip="最小化为悬浮球" aria-label="最小化为悬浮球" onClick={collapseAnimated}>
               <MinusIcon />
             </button>
-            <button className="tbtn power" title="退出" onClick={() => void quitApp()}>
+            <button className="tbtn power" data-tip="退出悬浮助手" aria-label="退出悬浮助手" onClick={() => void quitApp()}>
               <PowerIcon />
             </button>
           </div>
@@ -822,18 +935,9 @@ export default function App() {
             {!connecting && page.loggedIn && !page.composer && (
               <div className="login-banner warn">
                 <div className="login-text">
-                  <b>网页布局可能已更新</b>
-                  <span>没有识别到输入框，请打开网页确认，或运行诊断。</span>
+                  <b>正在重新适配 DeepSeek 页面</b>
+                  <span>暂时没有识别到输入框，请稍候重试。</span>
                 </div>
-                <button
-                  className="login-btn"
-                  onClick={() => {
-                    void openDeepSeek();
-                    void runProbe();
-                  }}
-                >
-                  查看
-                </button>
               </div>
             )}
 
@@ -858,7 +962,7 @@ export default function App() {
           {!nearBottom && (chat.messages.length > 0 || chat.active) && (
             <button
               className="to-bottom"
-              title="回到底部"
+              data-tip="回到底部"
               aria-label="回到底部"
               onClick={() => {
                 setNearBottom(true);
@@ -938,20 +1042,22 @@ export default function App() {
               <div className="composer-right">
                 <button
                   className="icon-btn"
-                  title="添加文档（PDF / Word / PPT / 图片等）"
+                  data-tip="添加文档（PDF / Word / PPT / 图片等）"
+                  aria-label="添加文档"
                   onClick={() => void handlePickFile()}
                   disabled={!!chat.active}
                 >
                   <PaperclipIcon />
                 </button>
                 {chat.active ? (
-                  <button className="send-btn stop" title="停止生成" onClick={() => void handleStop()}>
+                  <button className="send-btn stop" data-tip="停止生成" aria-label="停止生成" onClick={() => void handleStop()}>
                     <StopIcon />
                   </button>
                 ) : (
                   <button
                     className="send-btn"
-                    title="发送 (Enter)"
+                    data-tip="发送（Enter）"
+                    aria-label="发送"
                     disabled={!canSend}
                     onClick={() => void handleSend()}
                   >
@@ -1202,17 +1308,56 @@ function ActiveMessage({ turn }: { turn: ActiveTurn }) {
 
 // ---------------------------------------------------------------- icons
 
-function WhaleLogo({ size = 24 }: { size?: number }) {
+function WhaleLogo({
+  size = 24,
+  status,
+}: {
+  size?: number;
+  status?: "online" | "offline" | "connecting";
+}) {
   return (
     <span
-      className="whale-logo"
+      className={`whale-logo${status ? ` status-${status}` : ""}`}
       style={{ width: size, height: size }}
       role="img"
-      aria-label="鲸鱼娘"
+      aria-label={status ? `鲸鱼娘，${status === "online" ? "已连接" : status === "offline" ? "未连接" : "连接中"}` : "鲸鱼娘"}
     >
       <img className="whale-body" src="/whale-body.png" alt="" draggable={false} />
       <img className="whale-bubble" src="/whale-bubble.png" alt="" draggable={false} />
     </span>
+  );
+}
+
+function NewWindowIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none">
+      <g stroke="#49341f" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M7 18.5 3 21V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4v7.5a4 4 0 0 1-4 4Z M9 10.75h6m-3-3v6" />
+      </g>
+    </svg>
+  );
+}
+
+function ExpandAllIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none">
+      <g stroke="#49341f" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+        <rect x="3" y="3" width="7" height="7" rx="1.8" />
+        <rect x="3" y="14" width="7" height="7" rx="1.8" />
+        <rect x="14" y="3" width="7" height="7" rx="1.8" />
+        <rect x="14" y="14" width="7" height="7" rx="1.8" />
+      </g>
+    </svg>
+  );
+}
+
+function CollapseAllIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none">
+      <g stroke="#49341f" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+        <path d="m7 4 5 4.5L17 4M3 12h18M7 20l5-4.5 5 4.5" />
+      </g>
+    </svg>
   );
 }
 

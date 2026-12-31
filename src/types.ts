@@ -22,9 +22,19 @@ export const EMPTY_PAGE: PageState = {
   updatedAt: 0,
 };
 
+export interface PanelInfo {
+  id: string;
+  title: string;
+  expanded: boolean;
+  connected: boolean;
+  lastUsed: number;
+}
+
 export interface InitialState {
+  id: string;
   expanded: boolean;
   page: PageState;
+  directory: PanelInfo[];
 }
 
 export type StreamEvent =

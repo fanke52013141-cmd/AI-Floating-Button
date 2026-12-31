@@ -1,6 +1,8 @@
 use serde::Serialize;
-use std::sync::atomic::{AtomicBool, AtomicU64};
-use std::sync::Mutex;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::ipc::Channel;
 
 #[derive(Clone, Debug, Serialize)]
@@ -38,24 +40,111 @@ pub struct ActiveRequest {
     pub file_path: Option<String>,
 }
 
-pub struct AppState {
+pub struct PanelState {
+    pub id: String,
+    pub label: String,
+    pub deepseek_label: String,
     pub channel: Mutex<Option<Channel<serde_json::Value>>>,
     pub active: Mutex<Option<ActiveRequest>>,
     pub page: Mutex<PageState>,
+    pub expanded: AtomicBool,
+    pub title: Mutex<String>,
+    pub last_used: AtomicU64,
+    pub needs_new_chat: AtomicBool,
+}
+
+impl PanelState {
+    pub fn new(id: String, deepseek_label: String, title: String, needs_new_chat: bool) -> Self {
+        Self {
+            label: id.clone(),
+            id,
+            deepseek_label,
+            channel: Mutex::new(None),
+            active: Mutex::new(None),
+            page: Mutex::new(PageState::default()),
+            expanded: AtomicBool::new(false),
+            title: Mutex::new(title),
+            last_used: AtomicU64::new(now_ms()),
+            needs_new_chat: AtomicBool::new(needs_new_chat),
+        }
+    }
+
+    pub fn touch(&self) {
+        self.last_used.store(now_ms(), Ordering::SeqCst);
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PanelInfo {
+    pub id: String,
+    pub title: String,
+    pub expanded: bool,
+    pub connected: bool,
+    pub last_used: u64,
+}
+
+pub struct AppState {
+    pub panels: Mutex<HashMap<String, Arc<PanelState>>>,
     pub seq: AtomicU64,
     pub probe_token: AtomicU64,
-    pub expanded: AtomicBool,
+    pub next_panel: AtomicU64,
+}
+
+impl AppState {
+    pub fn panel(&self, id: &str) -> Option<Arc<PanelState>> {
+        self.panels.lock().unwrap().get(id).cloned()
+    }
+
+    pub fn insert(&self, panel: PanelState) -> Arc<PanelState> {
+        let panel = Arc::new(panel);
+        self.panels
+            .lock()
+            .unwrap()
+            .insert(panel.id.clone(), panel.clone());
+        panel
+    }
+
+    pub fn infos(&self) -> Vec<PanelInfo> {
+        let mut infos: Vec<_> = self
+            .panels
+            .lock()
+            .unwrap()
+            .values()
+            .map(|panel| PanelInfo {
+                id: panel.id.clone(),
+                title: panel.title.lock().unwrap().clone(),
+                expanded: panel.expanded.load(Ordering::SeqCst),
+                connected: panel.page.lock().unwrap().logged_in,
+                last_used: panel.last_used.load(Ordering::SeqCst),
+            })
+            .collect();
+        infos.sort_by(|a, b| b.last_used.cmp(&a.last_used).then_with(|| a.id.cmp(&b.id)));
+        infos
+    }
 }
 
 impl Default for AppState {
     fn default() -> Self {
-        Self {
-            channel: Mutex::new(None),
-            active: Mutex::new(None),
-            page: Mutex::new(PageState::default()),
+        let state = Self {
+            panels: Mutex::new(HashMap::new()),
             seq: AtomicU64::new(0),
             probe_token: AtomicU64::new(0),
-            expanded: AtomicBool::new(false),
-        }
+            next_panel: AtomicU64::new(1),
+        };
+        state.insert(PanelState::new(
+            "main".into(),
+            "deepseek".into(),
+            "新对话 1".into(),
+            false,
+        ));
+        state
     }
+}
+
+pub fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
