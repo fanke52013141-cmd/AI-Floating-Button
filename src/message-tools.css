@@ -1,0 +1,20 @@
+
+.message-entry{display:flex;flex-direction:column;flex:none;min-width:0}
+.text-actions{display:flex;align-items:center;margin:4px 0 -6px -4px;color:#866438;font-size:12px}
+.message-entry[data-author=user] .text-actions{flex-direction:row-reverse;margin:4px 2px -6px 0}
+.text-actions button,.txt-layer button{display:grid;place-items:center;color:inherit;padding:5px;border-radius:9px;cursor:pointer}
+.text-actions button:hover,.txt-layer button:hover{background:#ffe9b6}
+.text-actions svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.txt-layer{position:absolute;inset:0;z-index:1200;display:flex;align-items:center;padding:14px;color:#523c22;font-size:14px}
+.txt-layer section{width:100%;max-height:92%;display:flex;flex-direction:column;gap:10px;background:#fffaf0;border:1px solid #f3cf81;border-radius:20px;padding:16px;box-shadow:0 8px 30px #72480025}
+.txt-layer header,.txt-layer section>div{display:flex;align-items:center;justify-content:space-between}
+.txt-layer header{font-size:17px}
+.txt-layer section>div{font-size:13px;color:#805c2b}
+.txt-layer main{overflow:auto;min-height:0;scrollbar-width:thin}
+.txt-layer label{display:flex;gap:10px;align-items:flex-start;padding:10px;border-radius:12px;cursor:pointer}
+.txt-layer label:has(:checked){background:#ffedbe}
+.txt-layer input{accent-color:#a56b0b;flex:none;margin-top:4px}
+.txt-layer span{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;white-space:pre-wrap;line-height:1.5}
+.txt-layer span b{margin-right:8px}
+.txt-layer section>button{background:#ffdc86;padding:10px;font-weight:600;border-radius:14px}
+.txt-layer button:disabled{opacity:.5;cursor:default}

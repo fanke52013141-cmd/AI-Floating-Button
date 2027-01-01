@@ -559,15 +559,8 @@ button:disabled {
 }
 
 /* streaming */
-.stream-text {
-  white-space: pre-wrap;
-  word-break: break-word;
-  font-size: 15px;
-  line-height: 1.65;
-  color: #3b2e19;
-}
-
-.caret {
+.streaming > p:last-child::after {
+  content: "";
   display: inline-block;
   width: 2px;
   height: 15px;
@@ -671,48 +664,35 @@ button:disabled {
 }
 
 /* finished answer rendered from DeepSeek HTML / markdown fallback */
+.msg-row > .assistant:only-child { padding-top: 0; width: 100%; }
+
 .answer-html {
   font-size: 15px;
-  line-height: 1.65;
-  color: #3b2e19;
+  line-height: 1.72;
+  color: #3b3022;
   user-select: text;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
-.answer-html > :first-child {
-  margin-top: 0;
+.answer-html p { margin: .65em 0; }
+.answer-html :is(h1,h2,h3,h4,h5,h6) {
+  margin: 1.15em 0 .45em;
+  line-height: 1.45;
+  font-size: 15px;
+  font-weight: 650;
+  color: #392812;
 }
-
-.answer-html > :last-child {
-  margin-bottom: 0;
-}
-
-.answer-html p {
-  margin: 5px 0;
-}
-
-.answer-html h1,
-.answer-html h2,
-.answer-html h3,
-.answer-html h4 {
-  margin: 9px 0 4px;
-  font-size: 13.5px;
-  font-weight: 700;
-  color: var(--ink);
-}
-
-.answer-html strong {
-  font-weight: 700;
-}
-
-.answer-html ul,
-.answer-html ol {
-  margin: 5px 0;
-  padding-left: 19px;
-}
-
-.answer-html li {
-  margin: 2px 0;
-}
+.answer-html h1 { font-size: 19px; }
+.answer-html h2 { font-size: 17px; }
+.answer-html h3 { font-size: 16px; }
+.answer-html strong { font-weight: 650; }
+.answer-html :is(ul,ol) { margin: .55em 0; padding-inline-start: 1.35em; }
+.answer-html ol { padding-inline-start: 1.65em; }
+.answer-html li { margin: .35em 0; padding-left: 2px; }
+.answer-html li::marker { color: #a7782c; font-weight: 600; }
+.answer-html li :is(p,ul,ol) { margin: .2em 0; }
+.answer-html :is(pre,table) { scrollbar-width: thin; scrollbar-color: #ccab70 transparent; }
 
 .answer-html code {
   font-family: "Cascadia Code", Consolas, "Courier New", monospace;
@@ -737,24 +717,27 @@ button:disabled {
   background: transparent;
   padding: 0;
   color: inherit;
-  font-size: 11.5px;
-  line-height: 1.55;
+  font-size: 13px;
+  line-height: 1.6;
   white-space: pre;
 }
 
 .answer-html blockquote {
-  margin: 6px 0;
-  padding: 3px 10px;
-  border-left: 3px solid #e3b545;
-  color: #6b5634;
-  background: rgba(255, 248, 224, 0.8);
-  border-radius: 0 8px 8px 0;
+  margin: .8em 0;
+  padding: .55em .85em;
+  border-left: 3px solid #e4b357;
+  color: #665234;
+  background: #f9dfa548;
+  border-radius: 0 10px 10px 0;
 }
+
+.answer-html > :first-child, .answer-html blockquote > :first-child { margin-top: 0; }
+.answer-html > :last-child, .answer-html blockquote > :last-child { margin-bottom: 0; }
 
 .answer-html table {
   border-collapse: collapse;
-  margin: 7px 0;
-  font-size: 12px;
+  margin: 12px 0;
+  font-size: 13px;
   width: 100%;
   display: block;
   overflow-x: auto;
@@ -763,9 +746,10 @@ button:disabled {
 .answer-html th,
 .answer-html td {
   border: 1px solid #f0dfb4;
-  padding: 4px 7px;
+  padding: 6px 9px;
   text-align: left;
-  white-space: nowrap;
+  min-width: 6em;
+  vertical-align: top;
 }
 
 .answer-html th {

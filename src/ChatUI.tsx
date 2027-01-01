@@ -45,7 +45,16 @@ function onAnswerClick(e: React.MouseEvent) {
       invoke("open_external", { url: href }).catch(() => {});
     }
   }
-export function MessageItem({
+import {MessageTools} from "./MessageTools"
+
+export function MessageItem(props: {message: ChatMessage; children?: ReactNode; agent?: boolean}) {
+  const {message:m}=props
+  const body=<MessageBody {...props}/>
+  if(m.error||!(m.text||m.html||m.attachmentName))return body
+  return <MessageTools role={m.role}>{body}</MessageTools>
+}
+
+function MessageBody({
   message,
   children, agent=false,
 }: {
@@ -127,12 +136,17 @@ export function MessageItem({
   );
 }
 
-export function AssistantRow({ children }: { children: ReactNode }) {
+export function StreamingAnswer({text}:{text:string}) {
+  return <div className="answer-html streaming" onClick={onAnswerClick}
+    dangerouslySetInnerHTML={{__html:renderMarkdownLite(text,true)}} />
+}
+
+export function AssistantRow({ children, thinking=false }: { children: ReactNode; thinking?:boolean }) {
   return (
     <div className="msg-row">
-      <span className="msg-avatar" aria-hidden="true">
+      {thinking && <span className="msg-avatar" aria-hidden="true">
         <WhaleLogo size={34} />
-      </span>
+      </span>}
       {children}
     </div>
   );

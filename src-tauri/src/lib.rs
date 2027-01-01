@@ -856,6 +856,24 @@ fn probe_page(app: AppHandle, window: WebviewWindow) -> Result<String, String> {
 }
 
 #[tauri::command]
+async fn export_chat_txt(window: WebviewWindow, text: String) -> Result<bool, String> {
+    panel_for(window.app_handle(), &window)?;
+    if text.trim().is_empty() { return Err("请选择消息".into()); }
+    let Some(file) = rfd::AsyncFileDialog::new()
+        .set_parent(&window)
+        .set_title("导出对话")
+        .add_filter("文本文档", &["txt"])
+        .set_file_name("对话记录.txt")
+        .save_file().await else { return Ok(false) };
+    if !file.path().extension().is_some_and(|ext| ext.eq_ignore_ascii_case("txt")) {
+        return Err("请使用 .txt 文件名".into());
+    }
+    let content = text.replace("\r\n", "\n").replace('\n', "\r\n");
+    file.write(content.as_bytes()).await.map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+#[tauri::command]
 fn pick_file(window: WebviewWindow) -> Result<Option<String>, String> {
     let dialog = rfd::FileDialog::new()
         .set_title("选择要发送给 DeepSeek 的文档")
@@ -1034,6 +1052,7 @@ pub fn run() {
             list_conversations,
             open_conversation,
             probe_page,
+            export_chat_txt,
             pick_file,
             open_external,
             close_panel

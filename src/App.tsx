@@ -1,4 +1,4 @@
-import {ComposerFrame,MessageItem,AssistantRow,WhaleLogo,ExternalIcon,ChevronDownIcon,DeepThinkIcon,PaperclipIcon,UpIcon,StopIcon,FileIcon} from "./ChatUI"
+import {ComposerFrame,MessageItem,StreamingAnswer,AssistantRow,WhaleLogo,ExternalIcon,ChevronDownIcon,DeepThinkIcon,PaperclipIcon,UpIcon,StopIcon,FileIcon} from "./ChatUI"
 import {usePrompts,visibleText} from './Prompts'
 import './prompts.css'
 import {GoldOrb,useProjects} from "./GoldOrb";
@@ -1244,7 +1244,7 @@ function ActiveMessage({ turn }: { turn: ActiveTurn }) {
   const waiting = !turn.answer;
   const onlyWaiting = waiting && !turn.thinking;
   return (
-    <AssistantRow>
+    <AssistantRow thinking={waiting}>
       <div className={`msg assistant${onlyWaiting ? " is-waiting-only" : ""}`}>
         {turn.thinking && (
           <details className="thinking" open={!turn.answer}>
@@ -1269,10 +1269,7 @@ function ActiveMessage({ turn }: { turn: ActiveTurn }) {
         )}
 
         {turn.answer && (
-          <div className="stream-text">
-            {turn.answer}
-            <span className="caret" />
-          </div>
+          <StreamingAnswer text={turn.answer} />
         )}
       </div>
     </AssistantRow>
