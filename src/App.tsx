@@ -911,6 +911,13 @@ export default function App() {
   return (
     <div className={`app${closing ? " closing" : ""}`}>
       <div className="panel">
+        {["top", "bottom"].map(edge => (
+          <div key={edge} className={`height-handle ${edge}`} onPointerDown={event => {
+            if (event.button !== 0) return;
+            event.preventDefault();
+            void invoke("resize_panel_height", { top: edge === "top" });
+          }} />
+        ))}
         <header className="titlebar" onPointerDown={onTitlebarPointerDown}>
           <div className="brand">
             <span className={`brand-logo ${connClass}`} aria-label={`连接状态：${connText}`}>

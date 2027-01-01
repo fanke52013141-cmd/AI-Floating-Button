@@ -22,6 +22,7 @@ struct WindowPrefs {
     x: Option<i32>,
     y: Option<i32>,
     first_run_done: bool,
+    panel_height: Option<f64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -53,6 +54,54 @@ fn save_prefs(app: &AppHandle, prefs: &WindowPrefs) {
             let _ = std::fs::write(path, s);
         }
     }
+}
+
+fn preferred_height(app: &AppHandle, scale: f64) -> i32 {
+    (load_prefs(app).panel_height.unwrap_or(PANEL_H).max(360.0) * scale).round() as i32
+}
+
+#[tauri::command]
+fn resize_panel_height(app: AppHandle, window: WebviewWindow, top: bool) -> Result<(), String> {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
+    use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER};
+    let panel = panel_for(&app, &window)?;
+    let scale = window.scale_factor().map_err(|e| e.to_string())?;
+    let pos = window.outer_position().map_err(|e| e.to_string())?;
+    let size = window.outer_size().map_err(|e| e.to_string())?;
+    let start = window.cursor_position().map_err(|e| e.to_string())?.y as i32;
+    let (_, y, _, h) = current_work_rect(&app, &window);
+    // Move and resize together so the opposite edge stays fixed.
+    std::thread::spawn(move || {
+        let initial = size.height as i32;
+        let bottom = pos.y + initial;
+        let limit = if top { bottom - y } else { y + h - pos.y };
+        let minimum = (360.0 * scale).round() as i32;
+        let mut last = initial;
+        while panel.expanded.load(Ordering::SeqCst) {
+            let held = unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0 };
+            let Ok(cursor) = window.cursor_position() else { return };
+            let dy = cursor.y as i32 - start;
+            let height = (initial + if top { -dy } else { dy })
+                .clamp(minimum.min(initial), limit.max(initial));
+            if last != height {
+                let Ok(hwnd) = window.hwnd() else { return };
+                let next_y = if top { bottom - height } else { pos.y };
+                if unsafe { SetWindowPos(hwnd, None, pos.x, next_y, size.width as i32,
+                    height, SWP_NOACTIVATE | SWP_NOZORDER) }.is_err() { return }
+                last = height;
+            }
+            if !held {
+                if initial != last {
+                    let mut prefs = load_prefs(&app);
+                    prefs.panel_height = Some(last as f64 / scale);
+                    save_prefs(&app, &prefs);
+                }
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(12));
+        }
+    });
+    Ok(())
 }
 
 fn boot_script() -> String {
@@ -187,7 +236,9 @@ fn sync_panel_region(win: &WebviewWindow) {
     }
     // Windows owns the region only on success.
     unsafe {
-        if SetWindowRgn(hwnd.0, region, 1) == 0 && !region.is_null() {
+        // A forced non-client repaint can leave a classic caption on the transparent orb.
+        // WebView2 repaints the client surface on resize.
+        if SetWindowRgn(hwnd.0, region, 0) == 0 && !region.is_null() {
             DeleteObject(region);
         }
     }
@@ -236,8 +287,8 @@ fn expand_panel_by_id(app: &AppHandle, id: &str) -> Result<bool, String> {
 
     let scale = win.scale_factor().unwrap_or(1.0);
     let new_w = (PANEL_W * scale).round() as i32;
-    let new_h = (PANEL_H * scale).round() as i32;
     let wa = current_work_rect(app, &win);
+    let new_h = preferred_height(app, scale).min(wa.3);
     let pos = win.outer_position().unwrap_or_default();
     let size = win.outer_size().unwrap_or_default();
     let margin = (18.0 * scale).round() as i32;
@@ -260,7 +311,7 @@ fn expand_panel_by_id(app: &AppHandle, id: &str) -> Result<bool, String> {
     nx = nx.clamp(wa.0, (wa.0 + wa.2 - new_w).max(wa.0));
     ny = ny.clamp(wa.1, (wa.1 + wa.3 - new_h).max(wa.1));
 
-    win.set_size(PhysicalSize::new(new_w.max(280) as u32, new_h.max(420) as u32))
+    win.set_size(PhysicalSize::new(new_w.max(280) as u32, new_h.max(1) as u32))
         .map_err(|e| e.to_string())?;
     win.set_position(PhysicalPosition::new(nx, ny))
         .map_err(|e| e.to_string())?;
@@ -415,7 +466,9 @@ fn create_panel_inner(app: AppHandle, window: WebviewWindow) -> Result<String, S
     let pos = window.outer_position().map_err(|e| e.to_string())?;
     let size = window.outer_size().map_err(|e| e.to_string())?;
     let gap = (8.0 * window.scale_factor().unwrap_or(1.0)).round() as i32;
-    let (width, height) = (size.width as i32, size.height as i32);
+    let height = preferred_height(&app, window.scale_factor().unwrap_or(1.0)).min(wh);
+    let width = size.width as i32;
+    let size = PhysicalSize::new(size.width, height as u32);
     let occupied: Vec<_> = app.state::<AppState>().infos().into_iter()
         .filter(|p| p.expanded && p.id != id)
         .filter_map(|p| app.get_webview_window(&p.id))
@@ -462,7 +515,7 @@ fn expand_all_panels(app: AppHandle, window: WebviewWindow) -> Result<(), String
         .min((PANEL_W * scale).round() as i32)
         .max(240);
     let ph = ((wh - margin * 2 - gap * (rows - 1)) / rows)
-        .min((PANEL_H * scale).round() as i32)
+        .min(preferred_height(&app, scale))
         .max(360);
 
     for (index, info) in infos.iter().enumerate() {
@@ -936,6 +989,7 @@ pub fn run() {
             get_initial_state,
             expand_window,
             collapse_window,
+            resize_panel_height,
             open_panel,
             create_panel,
             expand_all_panels,
