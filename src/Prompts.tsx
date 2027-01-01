@@ -32,6 +32,22 @@ export function usePrompts(input:RefObject<HTMLTextAreaElement|null>,draft:strin
  const [token,menu]=useState<{start:number,end:number,q:string}>()
  const [pos,index]=useState(0)
  const dialog=useRef<HTMLDialogElement>(null)
+ const pressedOutside=useRef(false)
+ function dismiss(){
+  menu(undefined)
+  dialog.current?.close()
+ }
+ // 原生 dialog 会把外部点击交给自己，按下和松开都在外面才关闭，避免拖选文字误关。
+ function outside(e:{target:EventTarget,currentTarget:HTMLDialogElement,clientX:number,clientY:number}){
+  if(e.target!==e.currentTarget)return false
+  const r=e.currentTarget.getBoundingClientRect()
+  return e.clientX<r.left||e.clientX>=r.right||e.clientY<r.top||e.clientY>=r.bottom
+ }
+ useEffect(()=>{
+  const onBlur=()=>{if(dialog.current?.open)dismiss()}
+  window.addEventListener('blur',onBlur)
+  return ()=>window.removeEventListener('blur',onBlur)
+ },[])
  const [edit,form]=useState<Template>()
  const [error,warn]=useState(''),[remove,confirm]=useState('')
  const active=all.find(t=>t.id===use?.id)
@@ -121,10 +137,16 @@ export function usePrompts(input:RefObject<HTMLTextAreaElement|null>,draft:strin
  {token&&<div className="pt-menu" onMouseDown={e=>e.preventDefault()}>
  <div>{rows.map((t,i)=><button className={i===pos?'chosen':''} key={t.id} onClick={()=>choose(t)}>@{t.name}</button>)}</div>
  <PromptAction kind="add" onClick={create}/></div>}
- <dialog className="pt-dialog" ref={dialog} onCancel={()=>menu(undefined)} onKeyDown={e=>e.stopPropagation()}>
+ <dialog className="pt-dialog" ref={dialog}
+  onPointerDown={e=>{pressedOutside.current=outside(e)}}
+  onClick={e=>{
+   if(pressedOutside.current&&outside(e)){e.stopPropagation();dismiss()}
+   pressedOutside.current=false
+  }}
+  onCancel={()=>menu(undefined)} onKeyDown={e=>e.stopPropagation()}>
  <div className="pt-head"><b>{edit?(edit.id?'编辑提示词':'新建提示词'):'提示词'}</b>
  {!edit&&<PromptAction kind="add" onClick={create}/>}
- <PromptAction kind="close" onClick={()=>{menu(undefined);dialog.current?.close()}}/></div>
+ <PromptAction kind="close" onClick={dismiss}/></div>
  {edit?<>
  <label>名称<input autoFocus value={edit.name} onChange={e=>form({...edit,name:e.target.value})} placeholder="例如，影视导演"/></label>
  <label className="pt-body">系统提示词（System Content）<textarea spellCheck={false} value={edit.body} onChange={e=>form({...edit,body:e.target.value})} placeholder="输入或粘贴多行纯文本，保留换行、缩进和 Markdown 标记" onKeyDown={e=>{

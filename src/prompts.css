@@ -1,7 +1,7 @@
-.pt-dialog,.pt-menu{border:1px solid #edd299;background:#fff9eb;color:#503b21;border-radius:20px;box-shadow:0 8px 22px #74551320;font:inherit}
+.pt-dialog,.pt-menu{border:1px solid #edd299;background:#fff9eb;color:#503b21;border-radius:20px;box-shadow:0 3px 10px #74551312;font:inherit}
 .pt-dialog{width:calc(100% - 36px);max-width:520px;height:80%;margin:auto;padding:18px;overflow:auto}
 .pt-dialog[open],.pt-dialog label{display:flex;flex-direction:column;gap:14px}
-.pt-dialog::backdrop{background:#543c1738}
+.pt-dialog::backdrop{background:transparent}
 .pt-dialog button,.pt-menu button{padding:8px;border-radius:10px;font-size:14px;color:#76541f}
 .pt-dialog button:hover,.pt-menu button:hover,.pt-chip,.chosen{background:#ffe9ac}
 .pt-dialog small{display:block;font-size:13px;color:#886c42;line-height:1.55}
