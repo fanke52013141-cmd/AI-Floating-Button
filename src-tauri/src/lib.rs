@@ -160,9 +160,50 @@ fn panel_destroyed(app: &AppHandle, id: &str) {
     emit_directory(app);
 }
 
+// WebView2 can leave an opaque resize square outside the CSS radius after a move.
+// Clip only expanded chat windows. The orb and its hover menu need the full surface.
+#[cfg(target_os = "windows")]
+fn sync_panel_region(win: &WebviewWindow) {
+    use std::ffi::c_void;
+    type Handle = *mut c_void;
+    #[link(name = "gdi32")]
+    extern "system" {
+        fn CreateRoundRectRgn(left:i32, top:i32, right:i32, bottom:i32, width:i32, height:i32) -> Handle;
+        fn DeleteObject(obj: Handle) -> i32;
+    }
+    #[link(name = "user32")]
+    extern "system" {
+        fn SetWindowRgn(hwnd:Handle, region:Handle, redraw:i32) -> i32;
+    }
+    let (Ok(hwnd), Ok(size), Ok(scale)) = (win.hwnd(), win.inner_size(), win.scale_factor()) else { return };
+    let (w,h) = (size.width as i32, size.height as i32);
+    let mut region = std::ptr::null_mut();
+    if w > (DIRECTORY_W * scale).round() as i32 && h > (ORB_H * scale).round() as i32 {
+        // .app padding 6px, .panel radius 24px. Leave a pixel for antialiasing.
+        let inset = (6.0 * scale).round() as i32 - 1;
+        let d = (48.0 * scale).round() as i32 + 2;
+        region = unsafe { CreateRoundRectRgn(inset, inset, w-inset+1, h-inset+1, d, d) };
+        if region.is_null() { return; }
+    }
+    // Windows owns the region only on success.
+    unsafe {
+        if SetWindowRgn(hwnd.0, region, 1) == 0 && !region.is_null() {
+            DeleteObject(region);
+        }
+    }
+}
+
 fn track_panel_focus(app: &AppHandle, window: &WebviewWindow, panel: std::sync::Arc<PanelState>) {
     let app = app.clone();
+    #[cfg(target_os = "windows")]
+    sync_panel_region(window);
     window.on_window_event(move |event| {
+        #[cfg(target_os = "windows")]
+        if matches!(event, tauri::WindowEvent::Resized(_) | tauri::WindowEvent::ScaleFactorChanged { .. }) {
+            if let Some(win) = app.get_webview_window(&panel.label) {
+                sync_panel_region(&win);
+            }
+        }
         if matches!(event, tauri::WindowEvent::Destroyed) {
             panel_destroyed(&app, &panel.id);
             return;

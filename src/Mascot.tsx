@@ -55,7 +55,7 @@ export function Face({mood}:{mood:Mood}){
   {mood==='think'&&<span className="question-stream">
    {Array.from({length:8},(_,i)=><span key={i} className="question-mark">?</span>)}
   </span>}
-  {(mood==='listen'||mood==='speak')&&<FloatingType key={mood}/>}
+  {mood==='speak'&&<FloatingType/>}
   <span className="peek-whale">
    {mood==='sleep'&&<img className="whale-bubble" alt="" src="/whale-bubble.png"/>}
    {mood==='speak'&&<svg className="mascot-face" viewBox="0 0 627 627">
