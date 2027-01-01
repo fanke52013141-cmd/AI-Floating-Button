@@ -23,6 +23,7 @@ export const EMPTY_PAGE: PageState = {
 };
 
 export interface PanelInfo {
+  orbOwner: boolean;
   id: string;
   title: string;
   expanded: boolean;

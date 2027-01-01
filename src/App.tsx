@@ -75,7 +75,8 @@ export default function App() {
   const [unread, setUnread] = useState(false);
   const [nearBottom, setNearBottom] = useState(true);
   const agent = useAgent(expanded);
-  const jobs = useProjects(panelId==="main" && (agent.on || !expanded));
+  const ownsOrb = directory.some(p=>p.id===panelId && p.orbOwner);
+  const jobs = useProjects(ownsOrb && (agent.on || !expanded));
   const projectRows = agent.on || jobs.some(j=>j.status==="进行中") ? jobs : [];
   const windowRows = directory.length>1 ? directory : [];
   const rowCount = projectRows.length+windowRows.length;
@@ -430,7 +431,7 @@ export default function App() {
 
   async function handleOpenPanel(id: string) {
     try {
-      if (panelId === "main") {
+      if (ownsOrb) {
         cancelOrbDirectoryHide();
         directoryOpenRef.current = false;
         await invoke("hide_orb_directory");
@@ -495,11 +496,11 @@ export default function App() {
     showToast("请在 DeepSeek 页面完成登录，登录后点击悬浮图标", "info");
   }
 
-  async function quitApp() {
+  async function closePanel() {
     try {
-      await invoke("quit_app");
-    } catch {
-      /* ignore */
+      await invoke("close_panel");
+    } catch (e) {
+      showToast(String(e), "error");
     }
   }
 
@@ -943,7 +944,7 @@ export default function App() {
             <button className="tbtn" aria-label="最小化为悬浮球" onClick={collapseAnimated}>
               <MinusIcon />
             </button>
-            <button className="tbtn power" aria-label="退出悬浮助手" onClick={() => void quitApp()}>
+            <button className="tbtn power" aria-label="关闭当前悬浮窗" onClick={() => void closePanel()}>
               <PowerIcon />
             </button>
           </div>

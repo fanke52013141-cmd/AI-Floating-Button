@@ -132,9 +132,41 @@ fn panel_for(app: &AppHandle, window: &WebviewWindow) -> Result<std::sync::Arc<P
         .ok_or_else(|| format!("悬浮窗状态不存在：{}", window.label()))
 }
 
+// Native close and the toolbar both end here. Background WebViews are not chats.
+fn panel_destroyed(app: &AppHandle, id: &str) {
+    let state = app.state::<AppState>();
+    let owner = state.orb_owner();
+    let Some(panel) = state.panels.lock().unwrap().remove(id) else { return };
+    if let Some(page) = app.get_webview_window(&panel.deepseek_label) {
+        if let Err(err) = page.destroy() {
+            log_line(app, &format!("close background {id}: {err}"));
+        }
+    }
+    let Some(next) = state.orb_owner() else {
+        app.exit(0);
+        return;
+    };
+    // A folded secondary window is normally hidden. Promote it to a visible orb.
+    if owner.as_deref() == Some(id) {
+        if let Some(successor) = state.panel(&next) {
+            if !successor.expanded.load(Ordering::SeqCst) {
+                let _ = collapse_panel_by_id(app, &next);
+                if let Some(win) = app.get_webview_window(&next) {
+                    let _ = win.show();
+                }
+            }
+        }
+    }
+    emit_directory(app);
+}
+
 fn track_panel_focus(app: &AppHandle, window: &WebviewWindow, panel: std::sync::Arc<PanelState>) {
     let app = app.clone();
     window.on_window_event(move |event| {
+        if matches!(event, tauri::WindowEvent::Destroyed) {
+            panel_destroyed(&app, &panel.id);
+            return;
+        }
         if matches!(event, tauri::WindowEvent::Focused(true)) {
             panel.touch();
             let expanded = panel.expanded.load(Ordering::SeqCst);
@@ -168,7 +200,7 @@ fn expand_panel_by_id(app: &AppHandle, id: &str) -> Result<bool, String> {
     let pos = win.outer_position().unwrap_or_default();
     let size = win.outer_size().unwrap_or_default();
     let margin = (18.0 * scale).round() as i32;
-    let (mut nx, mut ny) = if id == "main" {
+    let (mut nx, mut ny) = if app.state::<AppState>().orb_owner().as_deref() == Some(id) {
         (
             pos.x + size.width as i32 - new_w,
             pos.y + size.height as i32 - new_h,
@@ -208,7 +240,7 @@ fn collapse_panel_by_id(app: &AppHandle, id: &str) -> Result<bool, String> {
     let win = app
         .get_webview_window(&panel.label)
         .ok_or_else(|| "主窗口不存在".to_string())?;
-    if id == "main" {
+    if app.state::<AppState>().orb_owner().as_deref() == Some(id) {
         let scale = win.scale_factor().unwrap_or(1.0);
         let orb_w = (ORB_W * scale).round() as i32;
         let orb_h = (ORB_H * scale).round() as i32;
@@ -429,14 +461,15 @@ fn collapse_all_panels(app: AppHandle) -> Result<(), String> {
         .values()
         .cloned()
         .collect();
-    panels.sort_by_key(|panel| if panel.id == "main" { 0 } else { 1 });
+    let owner = app.state::<AppState>().orb_owner();
+    panels.sort_by_key(|panel| owner.as_ref() != Some(&panel.id));
 
     for panel in panels {
         if panel.expanded.load(Ordering::SeqCst) {
             collapse_panel_by_id(&app, &panel.id)?;
         }
     }
-    if let Some(main) = app.get_webview_window("main") {
+    if let Some(main) = owner.and_then(|label| app.get_webview_window(&label)) {
         let _ = main.set_focus();
     }
     emit_directory(&app);
@@ -445,7 +478,7 @@ fn collapse_all_panels(app: AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 fn show_orb_directory(app: AppHandle, window: WebviewWindow, rows: Option<usize>) -> Result<(), String> {
-    if window.label() != "main" {
+    if app.state::<AppState>().orb_owner().as_deref() != Some(window.label()) {
         return Ok(());
     }
     let panel = panel_for(&app, &window)?;
@@ -470,13 +503,13 @@ fn show_orb_directory(app: AppHandle, window: WebviewWindow, rows: Option<usize>
     window
         .set_position(PhysicalPosition::new(right - width, bottom - height))
         .map_err(|e| e.to_string())?;
-    let _ = app.emit_to("main", "dsf-orb-directory", true);
+    let _ = app.emit_to(window.label(), "dsf-orb-directory", true);
     Ok(())
 }
 
 #[tauri::command]
 fn hide_orb_directory(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
-    if window.label() != "main" {
+    if app.state::<AppState>().orb_owner().as_deref() != Some(window.label()) {
         return Ok(());
     }
     let panel = panel_for(&app, &window)?;
@@ -496,7 +529,7 @@ fn hide_orb_directory(app: AppHandle, window: WebviewWindow) -> Result<(), Strin
     window
         .set_position(PhysicalPosition::new(right - width, bottom - height))
         .map_err(|e| e.to_string())?;
-    let _ = app.emit_to("main", "dsf-orb-directory", false);
+    let _ = app.emit_to(window.label(), "dsf-orb-directory", false);
     Ok(())
 }
 
@@ -725,8 +758,9 @@ fn open_external(url: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn quit_app(app: AppHandle) {
-    app.exit(0);
+fn close_panel(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+    panel_for(&app, &window)?;
+    window.close().map_err(|e| e.to_string())
 }
 
 #[cfg(target_os = "windows")]
@@ -879,7 +913,7 @@ pub fn run() {
             probe_page,
             pick_file,
             open_external,
-            quit_app
+            close_panel
         ])
         .setup(|app| {
             let handle = app.handle().clone();

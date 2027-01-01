@@ -77,6 +77,7 @@ impl PanelState {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PanelInfo {
+    pub orb_owner: bool,
     pub id: String,
     pub title: String,
     pub expanded: bool,
@@ -105,13 +106,22 @@ impl AppState {
         panel
     }
 
+    // The oldest surviving chat owns the single desktop orb, independently of focus.
+    pub fn orb_owner(&self) -> Option<String> {
+        self.panels.lock().unwrap().keys().min_by_key(|id| {
+            id.strip_prefix("panel-").and_then(|n| n.parse::<u64>().ok()).unwrap_or(0)
+        }).cloned()
+    }
+
     pub fn infos(&self) -> Vec<PanelInfo> {
+        let owner = self.orb_owner();
         let mut infos: Vec<_> = self
             .panels
             .lock()
             .unwrap()
             .values()
             .map(|panel| PanelInfo {
+                orb_owner: owner.as_deref() == Some(panel.id.as_str()),
                 id: panel.id.clone(),
                 title: panel.title.lock().unwrap().clone(),
                 expanded: panel.expanded.load(Ordering::SeqCst),
@@ -147,4 +157,24 @@ pub fn now_ms() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
+}
+
+
+#[cfg(test)]
+mod panel_tests {
+    use super::*;
+
+    #[test]
+    fn orb_passes_to_oldest_surviving_chat() {
+        let state = AppState::default();
+        for n in [10, 2, 3] {
+            state.insert(PanelState::new(format!("panel-{n}"), format!("deepseek-{n}"), String::new(), false));
+        }
+        for id in ["main", "panel-2", "panel-3", "panel-10"] {
+            assert_eq!(state.orb_owner().as_deref(), Some(id));
+            assert_eq!(state.infos().iter().filter(|p| p.orb_owner).count(), 1);
+            state.panels.lock().unwrap().remove(id);
+        }
+        assert!(state.orb_owner().is_none());
+    }
 }
