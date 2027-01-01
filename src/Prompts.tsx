@@ -85,7 +85,9 @@ export function usePrompts(input:RefObject<HTMLTextAreaElement|null>,draft:strin
  function scan(el:HTMLTextAreaElement){
   const end=el.selectionStart
   const m=el.value.slice(0,end).match(/(?:^|[\s\u3400-\u9fff，。！？])@([^\s@]*)$/)
-  menu(m&&end===el.selectionEnd?{start:end-m[1].length-1,end,q:m[1]}:undefined);index(0)
+  let replaceEnd=end
+  while(replaceEnd<el.value.length&&!/[\s@]/.test(el.value[replaceEnd]))replaceEnd++
+  menu(m&&end===el.selectionEnd?{start:end-m[1].length-1,end:replaceEnd,q:m[1]}:undefined);index(0)
  }
  function choose(t?:Template){
   remember(t?{id:t.id,version:t.version,count:0}:undefined)
@@ -95,7 +97,7 @@ export function usePrompts(input:RefObject<HTMLTextAreaElement|null>,draft:strin
   requestAnimationFrame(()=>{input.current?.focus();if(at!=null)input.current?.setSelectionRange(at,at)})
  }
  function open(t?:Template){
-  form(t);warn('');confirm('');dialog.current?.showModal()
+  form(t);warn('');confirm('');if(dialog.current&&!dialog.current.open)dialog.current.showModal()
  }
  function create(){open({id:'',name:token?.q||'',body:'',version:''})}
  function save(next:Template[]){

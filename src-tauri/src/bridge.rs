@@ -14,6 +14,13 @@ use windows_core::{HSTRING, PWSTR};
 
 const PREFIX: &str = "__DSF__";
 
+/// Only the real DeepSeek chat origin may drive the self-built page bridge.
+pub fn trusted_deepseek(url: &url::Url) -> bool {
+    url.scheme() == "https"
+        && url.host_str() == Some("chat.deepseek.com")
+        && url.port_or_known_default() == Some(443)
+}
+
 pub fn log_line(app: &AppHandle, line: &str) {
     let Ok(dir) = app.path().app_local_data_dir() else {
         return;
@@ -60,6 +67,20 @@ pub fn register_bridge(
                 let Some(args) = args else {
                     return Ok(());
                 };
+                let mut source_ptr = PWSTR::null();
+                let mut trusted = false;
+                if unsafe { args.Source(&mut source_ptr) }.is_ok() && !source_ptr.is_null() {
+                    let source = unsafe { source_ptr.to_string() }.unwrap_or_default();
+                    unsafe {
+                        CoTaskMemFree(Some(source_ptr.0 as *const core::ffi::c_void));
+                    }
+                    trusted = url::Url::parse(&source)
+                        .map(|url| trusted_deepseek(&url))
+                        .unwrap_or(false);
+                }
+                if !trusted {
+                    return Ok(());
+                }
                 let mut pw = PWSTR::null();
                 if unsafe { args.TryGetWebMessageAsString(&mut pw) }.is_ok() {
                     if !pw.is_null() {
@@ -180,6 +201,8 @@ fn handle_page_message(
             log_line(app, &format!("{panel_id} adapter hello v{ver}"));
         }
         "health" => {
+            let page_id = msg.get("pageId").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let previous_page_id = panel.page.lock().unwrap().page_id.clone();
             let page = PageState {
                 logged_in: msg.get("loggedIn").and_then(|v| v.as_bool()).unwrap_or(false),
                 composer: msg.get("composer").and_then(|v| v.as_bool()).unwrap_or(false),
@@ -189,6 +212,7 @@ fn handle_page_message(
                 deep_think_found: msg.get("deepThinkFound").and_then(|v| v.as_bool()).unwrap_or(false),
                 smart_search_found: msg.get("smartSearchFound").and_then(|v| v.as_bool()).unwrap_or(false),
                 adapter_version: msg.get("version").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                page_id: page_id.clone(),
                 updated_at: now_ms(),
             };
             if page.logged_in {
@@ -200,6 +224,20 @@ fn handle_page_message(
                 eval_on_page(app, deepseek_label, "window.__DSF__ && window.__DSF__.newChat()");
             }
             update_page_state(app, &panel, page, false);
+            // A new page document has no adapter state. Fail the old in-flight
+            // turn instead of leaving the panel permanently "generating".
+            if !previous_page_id.is_empty() && !page_id.is_empty() && previous_page_id != page_id {
+                let active_id = panel.active.lock().unwrap().as_ref().map(|a| a.id.clone());
+                if let Some(active_id) = active_id {
+                    forward(&panel, json!({
+                        "type": "error",
+                        "requestId": active_id,
+                        "code": "adapter_reloaded",
+                        "message": "页面已刷新，当前请求状态已重置，请重新发送"
+                    }));
+                    clear_active_if(&panel, &active_id);
+                }
+            }
         }
         "mode_pending" => {}
         "mode_state" => {
@@ -254,7 +292,17 @@ fn handle_page_message(
             }
         }
         "accepted" => {
-            if active_matches(&panel, &rid) {
+            let accepted = {
+                let guard = panel.active.lock().unwrap();
+                match guard.as_ref() {
+                    Some(active) if active.id == rid => {
+                        active.accepted.store(true, Ordering::SeqCst);
+                        true
+                    }
+                    _ => false,
+                }
+            };
+            if accepted {
                 forward(&panel, json!({"type": "accepted", "requestId": rid}));
             }
         }
@@ -474,4 +522,31 @@ fn cdp_upload_file(
             });
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_deepseek_chat_origin_is_trusted() {
+        for allowed in [
+            "https://chat.deepseek.com/",
+            "https://chat.deepseek.com/sign_in?next=%2F",
+            "https://chat.deepseek.com/a/chat/s/abc",
+        ] {
+            let url = url::Url::parse(allowed).unwrap();
+            assert!(trusted_deepseek(&url), "should trust {allowed}");
+        }
+        for rejected in [
+            "http://chat.deepseek.com/",
+            "https://chat.deepseek.com.evil.example/",
+            "https://evil.example/chat.deepseek.com",
+            "https://chat.deepseek.com:8443/",
+            "file:///C:/chat.deepseek.com/index.html",
+        ] {
+            let url = url::Url::parse(rejected).unwrap();
+            assert!(!trusted_deepseek(&url), "should reject {rejected}");
+        }
+    }
 }

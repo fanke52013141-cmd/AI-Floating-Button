@@ -66,6 +66,7 @@ export default function App() {
   const [closing, setClosing] = useState(false);
   const [page, setPage] = useState<PageState>(EMPTY_PAGE);
   const [chat, setChat] = useState<ChatState>({ messages: [], active: null });
+  const [queued, setQueued] = useState<{ id: string; text: string; att: Attachment | null }[]>([]);
   const [draft, setDraft] = useState("");
   const [attachment, setAttachment] = useState<Attachment | null>(null);
   const [modeBusy, setModeBusy] = useState<string | null>(null);
@@ -91,6 +92,7 @@ export default function App() {
   const [convSwitchingHref, setConvSwitchingHref] = useState("");
 
   const expandedRef = useRef(expanded);
+  const chatHrefRef = useRef("");
   const closingRef = useRef(false);
   const convOpenRef = useRef(convOpen);
   const convSwitchingRef = useRef(convSwitching);
@@ -165,8 +167,10 @@ export default function App() {
       panelWindow.listen<{ ok: boolean; message: string }>("dsf-new-chat-result", (e) => {
         if (e.payload.ok) {
           questionAnchorIdRef.current = null;
+          chatHrefRef.current = "";
           prompts.openChat();
           setChat({ messages: [], active: null });
+          setQueued([]);
           nearBottomRef.current = true;
           setNearBottom(true);
           invoke("update_panel_title", { title: "新对话" }).catch(() => {});
@@ -219,6 +223,12 @@ export default function App() {
           questionAnchorIdRef.current = null;
           prompts.openChat(p.href);
           setChat({ messages: mapped, active: null });
+          setQueued([]);
+          if (chatHrefRef.current !== (p.href || "")) {
+            setDraft("");
+            setAttachment(null);
+          }
+          chatHrefRef.current = p.href || "";
           setConvs((prev) => prev.map((c) => ({ ...c, active: c.href === p.href })));
           setConvOpen(false);
           nearBottomRef.current = true;
@@ -518,6 +528,10 @@ export default function App() {
   function onOrbPointerMove(e: React.PointerEvent<HTMLDivElement>) {
     const d = dragRef.current;
     if (!d.active) return;
+    if ((e.buttons & 1) === 0) {
+      d.active = false;
+      return;
+    }
     if (Math.abs(e.clientX - d.x) + Math.abs(e.clientY - d.y) > 5) {
       d.active = false;
       d.moved = true;
@@ -618,10 +632,6 @@ export default function App() {
 
   // ------------------------------------------------------------ composer actions
   async function handlePickFile() {
-    if (chat.active) {
-      showToast("请等待当前回复完成后再更换附件", "info");
-      return;
-    }
     pickingFileRef.current = true;
     blurGuardUntilRef.current = Date.now() + 60000;
     try {
@@ -640,8 +650,7 @@ export default function App() {
     }
   }
 
-  async function handleSend() {
-    if (chat.active) return;
+  async function sendNow(rawText: string, att: Attachment | null, restoreOnError: boolean) {
     if (!page.loggedIn) {
       showToast("请先登录 DeepSeek", "error");
       return;
@@ -650,8 +659,7 @@ export default function App() {
       showToast("没有找到 DeepSeek 输入框，请点右上角打开网页查看", "error");
       return;
     }
-    let text = draft.trim();
-    const att = attachment;
+    let text = rawText.trim();
     if (!text && !att) return;
     if (!text && att) text = DEFAULT_DOC_PROMPT;
     if (chat.messages.length === 0) {
@@ -679,8 +687,10 @@ export default function App() {
     }));
     questionAnchorIdRef.current = userMsg.id;
     nearBottomRef.current = true;
-    setDraft("");
-    setAttachment(null);
+    if (restoreOnError) {
+      setDraft("");
+      setAttachment(null);
+    }
     setNearBottom(true);
 
     const channel = new Channel<StreamEvent>();
@@ -713,11 +723,46 @@ export default function App() {
           active: prev.active?.localId === localId ? null : prev.active,
         };
       });
-      setDraft(text === DEFAULT_DOC_PROMPT && att ? "" : text);
-      if (att) setAttachment(att);
-      showToast(String(e), "error");
+      if (restoreOnError) {
+        setDraft(text === DEFAULT_DOC_PROMPT && att ? "" : text);
+        if (att) setAttachment(att);
+        showToast(String(e), "error");
+      } else {
+        setDraft((d) => d || (text === DEFAULT_DOC_PROMPT && att ? "" : text));
+        setAttachment((a) => a || att);
+        showToast("追加消息发送失败，已放回输入框：" + String(e), "error");
+      }
     }
   }
+
+  function handleSend() {
+    if (!page.loggedIn) {
+      showToast("请先登录 DeepSeek", "error");
+      return;
+    }
+    if (!page.composer) {
+      showToast("没有找到 DeepSeek 输入框，请点右上角打开网页查看", "error");
+      return;
+    }
+    if (chat.active) {
+      const text = draft.trim();
+      const att = attachment;
+      if (!text && !att) return;
+      setQueued((q) => [...q, { id: uid("q"), text, att }]);
+      setDraft("");
+      setAttachment(null);
+      showToast("已追加到队列，当前回复结束后自动发送", "info");
+      return;
+    }
+    void sendNow(draft, attachment, true);
+  }
+
+  useEffect(() => {
+    if (chat.active || !queued.length || !page.loggedIn || !page.composer) return;
+    const next = queued[0];
+    setQueued((q) => q.slice(1));
+    void sendNow(next.text, next.att, false);
+  }, [chat.active, queued, page.loggedIn, page.composer]);
 
   async function handleStop() {
     try {
@@ -857,7 +902,7 @@ export default function App() {
   const mascotStatus = connecting ? "connecting" : page.loggedIn ? "online" : "offline";
 
   const matches=convOpen?convs.filter(c=>c.title.toLowerCase().includes(query.trim().toLowerCase())):[];
-  const canSend = !chat.active && (draft.trim().length > 0 || !!attachment);
+  const canSend = draft.trim().length > 0 || !!attachment;
   const modeDisabled = !page.loggedIn || !page.composer || !!chat.active;
 
   if (!expanded) {
@@ -895,6 +940,8 @@ export default function App() {
           onPointerDown={onOrbPointerDown}
           onPointerMove={onOrbPointerMove}
           onPointerUp={onOrbPointerUp}
+          onPointerCancel={() => { dragRef.current.active = false; }}
+          onLostPointerCapture={() => { dragRef.current.active = false; }}
           onContextMenu={(e) => {
             e.preventDefault();
             void handleExpand();
@@ -1016,6 +1063,11 @@ export default function App() {
         </div>
 
         <footer className="composer-area">
+          {queued.length > 0 && (
+            <div className="queue-hint" role="status">
+              已追加 {queued.length} 条消息，当前回复结束后自动发送
+            </div>
+          )}
           {attachment && (
             <div className="attach-row">
               <span className="attach-chip">
@@ -1025,7 +1077,6 @@ export default function App() {
                   className="attach-x"
                   aria-label="移除附件"
                   onClick={() => setAttachment(null)}
-                  disabled={!!chat.active}
                 >
                   <XIcon />
                 </button>
@@ -1047,7 +1098,6 @@ export default function App() {
               rows={1}
               placeholder="给 DeepSeek 发送消息"
               spellCheck={false}
-              disabled={!!chat.active}
             />
 
             <div className="composer-bar">
@@ -1078,24 +1128,23 @@ export default function App() {
                   className="icon-btn"
                   aria-label="添加文档"
                   onClick={() => void handlePickFile()}
-                  disabled={!!chat.active}
                 >
                   <PaperclipIcon />
                 </button>
-                {chat.active ? (
+                {chat.active && (
                   <button className="send-btn stop" aria-label="停止生成" onClick={() => void handleStop()}>
                     <StopIcon />
                   </button>
-                ) : (
-                  <button
-                    className="send-btn"
-                    aria-label="发送"
-                    disabled={!canSend}
-                    onClick={() => void handleSend()}
-                  >
-                    <UpIcon />
-                  </button>
                 )}
+                <button
+                  className="send-btn"
+                  aria-label={chat.active ? "追加发送" : "发送"}
+                  title={chat.active ? "追加发送，当前回复结束后自动发送" : "发送"}
+                  disabled={!canSend}
+                  onClick={() => void handleSend()}
+                >
+                  <UpIcon />
+                </button>
               </div>
             </div>
           </ComposerFrame>
@@ -1347,4 +1396,3 @@ function XIcon() {
     </svg>
   );
 }
-

@@ -40,11 +40,47 @@ fn rpc(mut q:Value)->Result<Value,String>{
  let mut res:Value=serde_json::from_slice(&raw).map_err(|_|"未收到完整回执，请核对原端记录")?;
  if res["ok"]==true {Ok(res["value"].take())}else{Err(res["error"].as_str().unwrap_or("Harness 请求失败").into())}
 }
+// Only an open Agent panel may start Harness. Background orb polling stays read-only.
+fn connect(app:&AppHandle, auto_start:bool)->Result<Value,String>{
+ use std::os::windows::process::CommandExt;
+ use std::sync::Mutex;
+ use std::time::Instant;
+ static START:Mutex<Option<Instant>>=Mutex::new(None);
+ static STATUS:Mutex<&str>=Mutex::new("");
+ let result=rpc(json!({"op":"list"}));
+ let status=match &result{
+  Ok(v) if v["agentSettings"]==true=>"ready",
+  Ok(_)=>"outdated-plugin",
+  Err(e) if e.starts_with("未连接")||e=="请先启动 Harness"=>"offline",
+  Err(_)=>"rpc-error",
+ };
+ if let Ok(mut last)=STATUS.lock(){
+  if *last!=status{log_line(app,&format!("agent connection: {status}"));*last=status;}
+ }
+ if status=="offline" && auto_start{
+  let mut last=START.lock().map_err(|_|"连接状态异常")?;
+  if last.is_none_or(|t|t.elapsed().as_secs()>=30){
+   let processes=std::process::Command::new("tasklist.exe")
+    .args(["/FI","IMAGENAME eq DeepSeek Harness.exe","/FO","CSV","/NH"])
+    .creation_flags(0x08000000).output().map_err(|e|e.to_string())?;
+   if processes.status.success() && !String::from_utf8_lossy(&processes.stdout).to_ascii_lowercase().contains("deepseek harness.exe"){
+    std::process::Command::new(exe()).spawn().map_err(|e|e.to_string())?;
+    log_line(app,"agent connection: launched Harness");
+    *last=Some(Instant::now());
+   }
+  }
+ }
+ result
+}
 #[tauri::command]
 pub async fn agent_call(app:AppHandle,window:WebviewWindow,mut q:Value)->Result<Value,String>{
  super::panel_for(&app,&window)?;
  if !matches!(window.url().map_err(|e|e.to_string())?.host_str(),Some("tauri.localhost"|"127.0.0.1")){return Err("请在 Float 中操作".into())}
  match q["op"].as_str(){
+  Some("connect")=>{
+   let auto=q["autoStart"]==true;
+   return tauri::async_runtime::spawn_blocking(move||connect(&app,auto)).await.map_err(|e|e.to_string())?
+  }
   Some("launch")=>{std::process::Command::new(exe()).spawn().map_err(|e|e.to_string())?;return Ok(Value::Null)}
   Some("add")=>{
    let Some(path)=rfd::FileDialog::new().set_parent(&window).set_title("选择或新建要加入 Harness 的项目文件夹").pick_folder() else{return Ok(Value::Null)};
@@ -66,4 +102,3 @@ mod tests {
  assert!(h["messages"].as_array().unwrap().len()>=4);
  }
 }
-

@@ -7,6 +7,7 @@ export interface PageState {
   deepThinkFound: boolean;
   smartSearchFound: boolean;
   adapterVersion: string;
+  pageId: string;
   updatedAt: number;
 }
 
@@ -19,6 +20,7 @@ export const EMPTY_PAGE: PageState = {
   deepThinkFound: false,
   smartSearchFound: false,
   adapterVersion: "",
+  pageId: "",
   updatedAt: 0,
 };
 

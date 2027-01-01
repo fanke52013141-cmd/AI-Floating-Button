@@ -17,6 +17,9 @@
   if (window.__DSF__) return;
 
   var VERSION = "1.2.0";
+  var pageId = (window.crypto && typeof window.crypto.randomUUID === "function")
+    ? window.crypto.randomUUID()
+    : "page-" + Date.now() + "-" + Math.random().toString(36).slice(2);
   var seq = 0;
   var current = null; // { requestId, stopRequested }
   var pendingUpload = null; // payload waiting for CDP file injection
@@ -311,13 +314,24 @@
       deepThinkFound: modes.deepThinkFound,
       smartSearchFound: modes.smartSearchFound,
       version: VERSION,
+      pageId: pageId,
     };
   }
 
   function fail(requestId, code, message) {
     post({ kind: "error", requestId: requestId, code: code, message: message });
+    if (pendingUpload && pendingUpload.requestId === requestId) pendingUpload = null;
     if (current && current.requestId === requestId) current = null;
     stopWatching();
+  }
+
+  function finishStopped(requestId) {
+    if (!current || current.requestId !== requestId) return false;
+    current = null;
+    if (pendingUpload && pendingUpload.requestId === requestId) pendingUpload = null;
+    stopWatching();
+    post({ kind: "done", href: location.pathname, requestId: requestId, text: "", html: "", stopped: true });
+    return true;
   }
 
   // ---------------------------------------------------------------- answers
@@ -525,6 +539,7 @@
     }
     while (Date.now() < deadline) {
       if (!current || current.requestId !== requestId) return { ok: false, detail: "请求已取消" };
+      if (current.stopRequested) return { ok: false, detail: "已停止" };
       var txt = uploadPageText();
       if (probeName && txt.indexOf(probeName) !== -1) sawName = true;
       if (/上传失败|文件上传失败|upload failed/i.test(txt)) {
@@ -595,6 +610,7 @@
   async function composeAndSend(payload) {
     var requestId = payload.requestId;
     if (!current || current.requestId !== requestId) return;
+    if (current.stopRequested) { finishStopped(requestId); return; }
     var text = String(payload.text || "");
 
     post({ kind: "phase", requestId: requestId, phase: "syncing_modes" });
@@ -605,22 +621,25 @@
     for (var i = 0; i < modeKinds.length; i++) {
       var item = modeKinds[i];
       var ok = await ensureMode(item.key, item.want);
+      if (!current || current.requestId !== requestId) return;
+      if (current.stopRequested) { finishStopped(requestId); return; }
       if (!ok) {
         var label = item.key === "deepThink" ? "深度思考" : "联网搜索";
         fail(requestId, "mode_sync_failed", "无法把网页的“" + label + "”切换到期望状态，已停止发送");
         return;
       }
-      if (!current || current.requestId !== requestId) return;
     }
 
     var ta = findComposer();
     if (!ta) { fail(requestId, "composer_missing", "没有找到 DeepSeek 输入框"); return; }
+    if (current.stopRequested) { finishStopped(requestId); return; }
 
     post({ kind: "phase", requestId: requestId, phase: "sending" });
     try { ta.focus(); } catch (e) {}
     setNativeValue(ta, text);
     await sleep(140);
     if (!current || current.requestId !== requestId) return;
+    if (current.stopRequested) { finishStopped(requestId); return; }
 
     var nodesBefore = answerNodes();
     var baseCount = nodesBefore.length;
@@ -638,19 +657,22 @@
     }
     await sleep(180);
     if (!current || current.requestId !== requestId) return;
+    if (current.stopRequested) return;
 
     // If the composer still holds our text, the click did not send: try Enter.
     var valueNow = currentComposerValue().trim();
     if (valueNow && text.trim() && valueNow.indexOf(text.trim().slice(0, Math.min(30, text.trim().length))) !== -1) {
       var ta2 = findComposer();
-      if (ta2) {
+      if (ta2 && !current.stopRequested) {
         dispatchEnter(ta2);
         await sleep(260);
       }
     }
+    if (!current || current.requestId !== requestId) return;
+    if (current.stopRequested) return;
     var valueAfter = currentComposerValue().trim();
     var cleared = !valueAfter || valueAfter.indexOf(text.trim().slice(0, Math.min(30, text.trim().length))) === -1;
-    if (!cleared && !isGenerating()) {
+    if (!cleared && !isGenerating() && !current.stopRequested) {
       // Last resort: click the send button once more (still the same message).
       var btn2 = findSendButton();
       if (btn2 && !isDisabled(btn2)) {
@@ -658,12 +680,15 @@
         await sleep(260);
       }
     }
+    if (!current || current.requestId !== requestId) return;
+    if (current.stopRequested) return;
     valueAfter = currentComposerValue().trim();
     cleared = !valueAfter || valueAfter.indexOf(text.trim().slice(0, Math.min(30, text.trim().length))) === -1;
     if (!cleared && !isGenerating()) {
       fail(requestId, "send_unconfirmed", "未能确认消息已发送，请打开 DeepSeek 页面查看，避免重复发送");
       return;
     }
+    if (!current || current.requestId !== requestId || current.stopRequested) return;
     post({ kind: "sent", href:location.pathname, requestId: requestId });
   }
 
@@ -699,6 +724,8 @@
     var name = fileNameOf(path);
     post({ kind: "attachment", requestId: requestId, state: "uploading", detail: name });
     var ready = await waitAttachmentReady(requestId, path);
+    if (!current || current.requestId !== requestId) return;
+    if (current.stopRequested) { finishStopped(requestId); return; }
     if (!ready.ok) {
       fail(requestId, "attachment_failed", "附件未能在网页中确认上传：" + ready.detail);
       return;
@@ -707,6 +734,7 @@
     try {
       await composeAndSend(payload);
     } catch (e) {
+      if (current && current.requestId === requestId && current.stopRequested) { finishStopped(requestId); return; }
       fail(requestId, "adapter_exception", "网页适配异常：" + String((e && e.message) || e));
     }
   }
@@ -721,14 +749,22 @@
       post({ kind: "toast", level: "info", message: "当前没有正在进行的请求" });
       return false;
     }
+    var requestId = current.requestId;
     current.stopRequested = true;
     current.stopAt = Date.now();
     var clicked = clickStop();
-    post({ kind: "stop_requested", requestId: current.requestId, clicked: clicked });
+    post({ kind: "stop_requested", requestId: requestId, clicked: clicked });
     if (!clicked) {
       // We could not find the stop button; the watcher will settle on stability.
       log("stop button not found");
     }
+    // Upload and pre-send phases have no watcher yet. Guarantee a terminal event
+    // even when the CDP/adapter callback never reaches composeAndSend.
+    if (stopTimer) clearTimeout(stopTimer);
+    stopTimer = setTimeout(function () {
+      stopTimer = null;
+      if (current && current.requestId === requestId && current.stopRequested && !pollTimer) finishStopped(requestId);
+    }, 150);
     return clicked;
   }
 

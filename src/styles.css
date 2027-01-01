@@ -830,6 +830,18 @@ button:disabled {
   background: linear-gradient(180deg, rgba(255, 246, 226, 0) 0%, #fff3dc 28%);
 }
 
+.queue-hint {
+  margin: 0 3px 7px;
+  padding: 6px 10px;
+  border: 1px solid #efd9a8;
+  border-radius: 10px;
+  background: #fff8e8;
+  color: #8a5a12;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+}
+
 .attach-row {
   display: flex;
   padding: 2px 3px 7px;

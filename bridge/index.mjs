@@ -3,7 +3,7 @@ import net from 'node:net'
 import path from 'node:path'
 import {randomUUID} from 'node:crypto'
 export const name='float-agent'
-export const inject=['workspaceRegistry','typertGateway','connection','sessionController','attachments']
+export const inject=['workspaceRegistry','typertGateway','connection','sessionController','attachments','modelController']
 export function apply(ctx){
  const dir=path.join(process.env.LOCALAPPDATA,'com.deepseek.float')
  fs.mkdirSync(dir,{recursive:true})
@@ -57,11 +57,15 @@ export function apply(ctx){
   sessions:allowed.has(w.id)?w.sessionIds.filter(id=>!reg.archivedSessionIds.includes(id)):[]}))
  async function dispatch(q){
   if(q.nonce!==nonce)throw Error('请重新连接')
+  if(q.op==='models'){
+   const {groups}=await ctx.modelController.catalog()
+   return groups.flatMap(g=>g.models.map(m=>({provider:g.id,model:m.id,label:m.name||m.id,source:g.name||g.id})))
+  }
   if(q.op==='unbind'){refs.clear();allowed.clear();return true}
   if(q.op==='list'){
    const projects=list(),ids=new Set(projects.flatMap(p=>p.sessions))
    const rows=ids.size?(await call('session','list',{})).items:[]
-   return {projects,rows:rows.filter(r=>ids.has(r.sessionId)).map(r=>({sessionId:r.sessionId,title:r.title||r.metadata?.title||r.projections?.values?.title||'新对话',running:r.running,updated:r.updatedAt}))}
+   return {agentSettings:true,projects,rows:rows.filter(r=>ids.has(r.sessionId)).map(r=>({sessionId:r.sessionId,title:r.title||r.metadata?.title||r.projections?.values?.title||'新对话',running:r.running,updated:r.updatedAt}))}
   }
   if(q.op==='add'){
    if(!path.isAbsolute(q.path)||!fs.statSync(q.path).isDirectory())throw Error('请选择有效目录')
@@ -119,7 +123,7 @@ export function apply(ctx){
     const images=[]
     for(const c of parts){
      const ref=c?.attachment
-     if(c?.type==='attachment'&&ref?.attachmentId&&validMime.test(ref.mediaType))
+     if((c?.type==='image'||c?.type==='attachment')&&ref?.attachmentId&&validMime.test(ref.mediaType))
       images.push(remember(id,{ref}))
     }
     const text=tool?'':typeof m.content==='string'?m.content:parts.filter(c=>c?.type==='text').map(c=>c.text).join('\n')
@@ -138,7 +142,21 @@ export function apply(ctx){
   if(q.op!=='send'||typeof q.text!=='string'||!q.text.trim())throw Error('无效操作')
   if(pending.has(id))throw Error('正在发送，请稍候')
   pending.add(id)
-  try{return await call('session','prompt',{sessionId:id,requestId:randomUUID(),mode:'queue',content:[{type:'text',text:q.text}]})??true}
+  try{
+   // Follow the bound session's existing Harness permission preset. Never escalate here.
+   const {agent}=await ctx.sessionController.resolveAgent(id)
+   if(!agent)throw Error('无法恢复此会话')
+   if(q.selection){
+    const {provider,model}=q.selection
+    if(typeof provider!=='string'||typeof model!=='string')throw Error('请重新选择模型')
+    const current=agent.model.current()
+    if(current?.provider!==provider||current?.model!==model){
+     await call('session','selectModel',{sessionId:id,provider,model})
+    }
+   }
+   const latest=list().find(x=>x.id===w.id)
+   if(!allowed.has(w.id)||!latest?.sessions.includes(id))throw Error('项目已解除绑定或会话已被移除、归档')
+   return await call('session','prompt',{sessionId:id,requestId:randomUUID(),mode:'queue',content:[{type:'text',text:q.text}]})??true}
   finally{pending.delete(id)}
  }
  const server=net.createServer(socket=>{
@@ -159,4 +177,3 @@ export function apply(ctx){
  server.listen('\\\\.\\pipe\\'+pipe,()=>fs.writeFileSync(info,JSON.stringify({pipe,nonce})))
  ctx.on('dispose',()=>{server.close();fs.rmSync(info,{force:true})})
 }
-

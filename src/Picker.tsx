@@ -37,9 +37,12 @@ export function Picker({actions,label,children,project,id,draft,busy,refs,ensure
   }
   if(!m||end!==el.selectionEnd){setToken(undefined);return}
   const start=end-m[2].length-1
+  let replaceEnd=end
+  while(replaceEnd<el.value.length&&!/[\s@]/.test(el.value[replaceEnd]))replaceEnd++
   if(!token||token.start!==start||token.mark!==m[1])setTab('skills')
-  setToken({start,end,mark:m[1],q:m[2]});index(0)
+  setToken({start,end:replaceEnd,mark:m[1],q:m[2]});index(0)
  }
+ useEffect(()=>{if(busy)setToken(undefined)},[busy])
  useEffect(()=>{
   if(!active)return
   let stale=false
@@ -103,4 +106,3 @@ export function Picker({actions,label,children,project,id,draft,busy,refs,ensure
  </div>
  </div>
 }
-

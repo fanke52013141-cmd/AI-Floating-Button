@@ -16,6 +16,7 @@ pub struct PageState {
     pub deep_think_found: bool,
     pub smart_search_found: bool,
     pub adapter_version: String,
+    pub page_id: String,
     pub updated_at: u64,
 }
 
@@ -30,6 +31,7 @@ impl Default for PageState {
             deep_think_found: false,
             smart_search_found: false,
             adapter_version: String::new(),
+            page_id: String::new(),
             updated_at: 0,
         }
     }
@@ -38,6 +40,7 @@ impl Default for PageState {
 pub struct ActiveRequest {
     pub id: String,
     pub file_path: Option<String>,
+    pub accepted: AtomicBool,
 }
 
 pub struct PanelState {

@@ -6,7 +6,7 @@ use bridge::log_line;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use state::{ActiveRequest, AppState, PanelState};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindow};
 
@@ -123,7 +123,9 @@ fn start_adapter_injector(app: AppHandle, deepseek_label: String) {
             let label = deepseek_label.clone();
             let _ = app.run_on_main_thread(move || {
                 if let Some(win) = app_for_main.get_webview_window(&label) {
-                    let _ = win.eval(script_for_main);
+                    if win.url().map(|url| bridge::trusted_deepseek(&url)).unwrap_or(false) {
+                        let _ = win.eval(script_for_main);
+                    }
                 }
             });
         }
@@ -700,6 +702,7 @@ fn chat_send(
         *active = Some(ActiveRequest {
             id: id.clone(),
             file_path: payload.attachment_path.clone(),
+            accepted: AtomicBool::new(false),
         });
         id
     };
@@ -724,6 +727,31 @@ fn chat_send(
         *panel.active.lock().unwrap() = None;
         return Err("DeepSeek 网页窗口不存在".into());
     }
+    let watch_panel = panel.clone();
+    let watch_id = id.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(5));
+        let timed_out = {
+            let mut active = watch_panel.active.lock().unwrap();
+            match active.as_ref() {
+                Some(request) if request.id == watch_id && !request.accepted.load(Ordering::SeqCst) => {
+                    *active = None;
+                    true
+                }
+                _ => false,
+            }
+        };
+        if timed_out {
+            if let Some(channel) = watch_panel.channel.lock().unwrap().as_ref() {
+                let _ = channel.send(json!({
+                    "type": "error",
+                    "requestId": watch_id,
+                    "code": "adapter_unavailable",
+                    "message": "DeepSeek 页面尚未响应，可能正在刷新，请重试"
+                }));
+            }
+        }
+    });
     log_line(&app, &format!("{} chat_send {id}", panel.id));
     Ok(id)
 }
@@ -1022,4 +1050,3 @@ pub fn run() {
         .run(tauri::generate_context!())
         .expect("error while running deepseek-float");
 }
-
