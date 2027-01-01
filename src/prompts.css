@@ -11,7 +11,7 @@
 .pt-dialog textarea{flex:1;resize:none;tab-size:4;white-space:pre-wrap}
 .pt-head,.pt-actions,.pt-list>div,.pt-chip{display:flex;align-items:center;gap:5px}
 .pt-head b{flex:1;font-weight:550}
-.pt-head button:last-child{font-size:21px}
+
 .pt-actions{justify-content:flex-end}
 .pt-body,.pt-list{flex:1;min-height:0}
 .pt-list,.pt-menu>div{overflow:auto;scrollbar-width:thin}
@@ -25,3 +25,8 @@
 .pt-menu>div{max-height:30vh}
 .pt-menu button{display:block;text-align:left;width:100%}
 .composer:has(.pt-menu){z-index:8}
+
+.pt-head .pt-icon,.pt-menu .pt-icon{display:grid;place-items:center;width:32px;height:32px;padding:0;color:#705942;border-radius:9px}
+.pt-icon svg{width:18px;height:18px}
+.pt-icon:focus-visible{outline:2px solid #bf8426}
+.pt-menu .pt-icon{margin-left:auto}

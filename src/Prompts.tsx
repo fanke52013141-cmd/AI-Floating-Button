@@ -1,6 +1,16 @@
 import {useEffect,useRef,useState,type KeyboardEvent,type RefObject} from 'react'
 import './prompts.css'
 
+// 按钮仅显示图标。用 aria-label 提供读屏名称，避免 title 产生悬停气泡。
+function PromptAction({kind,onClick}:{kind:'add'|'close',onClick:()=>void}){
+ const add=kind==='add'
+ return <button type="button" className="pt-icon" aria-label={add?'新建提示词':'关闭提示词'} onClick={onClick}>
+  <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+   <path d={add?'M12 4v16M4 12h16':'M5 5l14 14M19 5 5 19'}/>
+  </svg>
+ </button>
+}
+
 type Template={id:string,name:string,body:string,version:string}
 type Use={id:string,version:string,count:number}
 const library='float.prompts.v1',key=(href:string)=>library+':'+href
@@ -110,11 +120,11 @@ export function usePrompts(input:RefObject<HTMLTextAreaElement|null>,draft:strin
  {active&&<div className="pt-chip"><button disabled={busy} onClick={()=>open()}>@{active.name}</button><span>{count%12===0?'本次附加':'再发 '+(12-count%12)+' 条后附加'}</span><button aria-label="停用提示词" disabled={busy} onClick={()=>choose()}>×</button></div>}
  {token&&<div className="pt-menu" onMouseDown={e=>e.preventDefault()}>
  <div>{rows.map((t,i)=><button className={i===pos?'chosen':''} key={t.id} onClick={()=>choose(t)}>@{t.name}</button>)}</div>
- <button onClick={create}>＋ 新建提示词</button></div>}
- <dialog className="pt-dialog" ref={dialog} onClose={()=>menu(undefined)} onKeyDown={e=>e.stopPropagation()}>
+ <PromptAction kind="add" onClick={create}/></div>}
+ <dialog className="pt-dialog" ref={dialog} onCancel={()=>menu(undefined)} onKeyDown={e=>e.stopPropagation()}>
  <div className="pt-head"><b>{edit?(edit.id?'编辑提示词':'新建提示词'):'提示词'}</b>
- {!edit&&<button onClick={create}>＋ 新建</button>}
- <button aria-label="关闭提示词" onClick={()=>dialog.current?.close()}>×</button></div>
+ {!edit&&<PromptAction kind="add" onClick={create}/>}
+ <PromptAction kind="close" onClick={()=>{menu(undefined);dialog.current?.close()}}/></div>
  {edit?<>
  <label>名称<input autoFocus value={edit.name} onChange={e=>form({...edit,name:e.target.value})} placeholder="例如，影视导演"/></label>
  <label className="pt-body">系统提示词（System Content）<textarea spellCheck={false} value={edit.body} onChange={e=>form({...edit,body:e.target.value})} placeholder="输入或粘贴多行纯文本，保留换行、缩进和 Markdown 标记" onKeyDown={e=>{
@@ -122,8 +132,7 @@ export function usePrompts(input:RefObject<HTMLTextAreaElement|null>,draft:strin
  }}/></label>
  <div className="pt-actions"><button onClick={()=>{form(undefined);warn('')}}>取消</button><button className="chosen" onClick={submit}>{token?'保存并使用':'保存'}</button></div>
  </>:<>
- <small>在普通对话中输入 @ 选择。首次发送和之后每隔 12 条，提示词会放在正文前，网页版历史可见。</small>
- <div className="pt-list">{!all.length&&<p>还没有提示词，点击「新建」添加。</p>}
+ <div className="pt-list">{!all.length&&<p>暂无提示词</p>}
  {all.map(t=><div key={t.id} className={active?.id===t.id?'chosen':''}>
  <button onClick={()=>choose(t)}>{t.name}<small>{active?.id===t.id?'使用中 · ':''}{t.body.slice(0,70)}</small></button>
  <button onClick={()=>open(t)}>编辑</button>
