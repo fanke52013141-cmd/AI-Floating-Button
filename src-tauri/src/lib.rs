@@ -1,3 +1,4 @@
+mod agent;
 mod bridge;
 mod state;
 
@@ -418,7 +419,7 @@ fn collapse_all_panels(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn show_orb_directory(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+fn show_orb_directory(app: AppHandle, window: WebviewWindow, rows: Option<usize>) -> Result<(), String> {
     if window.label() != "main" {
         return Ok(());
     }
@@ -426,7 +427,7 @@ fn show_orb_directory(app: AppHandle, window: WebviewWindow) -> Result<(), Strin
     if panel.expanded.load(Ordering::SeqCst) {
         return Ok(());
     }
-    let count = app.state::<AppState>().infos().len();
+    let count = rows.unwrap_or_else(|| app.state::<AppState>().infos().len());
     if count <= 1 {
         return Ok(());
     }
@@ -830,6 +831,7 @@ pub fn run() {
     tauri::Builder::default()
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
+            agent::agent_call,
             get_initial_state,
             expand_window,
             collapse_window,
@@ -865,3 +867,4 @@ pub fn run() {
         .run(tauri::generate_context!())
         .expect("error while running deepseek-float");
 }
+

@@ -1,0 +1,32 @@
+.ag-gold{background:linear-gradient(#ffe598,#ffcf61);border-radius:10px;font-weight:650;color:#604411}
+.messages,.ag-scroll{overflow-anchor:none}
+.ag .ag-end{position:absolute;bottom:156px;right:24px;background:#ffe39a;border-radius:50%;width:32px;height:32px;padding:0;font-size:19px}
+.ag{display:flex;flex-direction:column;gap:12px;min-height:0;flex:1;padding:14px;overflow-wrap:anywhere}
+.ag button{padding:7px 9px;border-radius:9px;font-weight:550;color:#70501b}
+.ag button:hover{background:#ffe4a1}
+.ag button:disabled{opacity:.45}
+.ag-center{text-align:center;margin:auto;padding:18px;line-height:1.7;max-width:100%;overflow:auto}
+.ag-row,.ag-tools{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.ag-tools{font-size:12px;justify-content:center}
+.ag-row button{flex:none;max-width:48%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ag input,.ag-compose{background:white;border:1px solid #ebcb83;border-radius:15px;padding:12px;font:inherit}
+.ag textarea{display:block;resize:none;width:100%;height:64px;border:none;outline:none;font:inherit;font-size:15px}
+.ag-scroll{flex:1;min-height:0;overflow:auto;scrollbar-width:thin}
+.ag article{padding:7px 3px 12px;border-bottom:1px solid #ebd8ac}
+.ag small,.ag b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ag small{color:#897146;margin-bottom:6px}
+.ag .ag-session{display:block;width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:10px 15px;text-align:left;font-weight:400}
+.ag-session.selected{background:#ffecb7}
+.ag-message,.ag-error{white-space:pre-wrap;user-select:text;font-size:14px;line-height:1.7;padding:10px 12px;margin-bottom:12px}
+.ag-message.user{margin-left:auto;width:fit-content;max-width:86%;background:#ffe199;border-radius:16px 16px 4px 16px}
+.ag-message.error,.ag-error{color:#963f16;background:#fff0dc;border-radius:10px;max-height:170px;overflow:auto}
+
+
+
+.ag .ag-tools{gap:4px}
+.ag-row>.ag-tools{margin-right:-5px}
+.ag .ag-tools .tbtn{padding:0;border:0;max-width:none}
+.ag .ag-icon:focus-visible{outline:2px solid #c18a20}
+.ag-confirm{padding:12px;background:#fff1ce;border-radius:14px;line-height:1.6}
+.ag-confirm p{margin:5px 0}
+.ag-confirm button:last-child{color:#923710}

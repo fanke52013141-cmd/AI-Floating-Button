@@ -443,7 +443,7 @@
           finished = true;
           stopWatching();
           post({
-            kind: "done",
+            kind: "done", href:location.pathname,
             requestId: requestId,
             text: lastText,
             html: lastHtml || (el ? el.innerHTML : ""),
@@ -458,7 +458,7 @@
       if (current && current.stopRequested && !sawAny && now - current.stopAt > 2500) {
         finished = true;
         stopWatching();
-        post({ kind: "done", requestId: requestId, text: "", html: "", stopped: true });
+        post({ kind: "done", href:location.pathname, requestId: requestId, text: "", html: "", stopped: true });
         current = null;
         return;
       }
@@ -664,7 +664,7 @@
       fail(requestId, "send_unconfirmed", "未能确认消息已发送，请打开 DeepSeek 页面查看，避免重复发送");
       return;
     }
-    post({ kind: "sent", requestId: requestId });
+    post({ kind: "sent", href:location.pathname, requestId: requestId });
   }
 
   // ---------------------------------------------------------------- flow

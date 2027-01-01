@@ -1,0 +1,12 @@
+.pick-wrap{position:relative}
+.pick-panel{position:absolute;bottom:calc(100% + 18px);left:-12px;right:-12px;background:#fffbf0;border:1px solid #efd79f;border-radius:16px;box-shadow:0 6px 20px #68450919;padding:7px;z-index:5}
+.pick-tabs,.pick-tags{display:flex;gap:5px}
+.pick-tabs button:last-child{margin-left:auto}
+.pick-list,.pick-tags{overflow:auto;scrollbar-width:thin}
+.pick-list{max-height:min(32vh,260px);padding:4px}
+.pick-list button{text-align:left;width:100%;font-size:14px}
+.pick-list small{margin:3px 0 0;font-weight:400}
+.ag .pick-current,.ag .pick-tabs [aria-pressed=true],.ag .pick-tags button{background:#ffedb9}
+.pick-tags{max-height:68px;flex-wrap:wrap;margin-bottom:6px}
+.ag .pick-tags button{font-size:13px;padding:5px 8px;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ag-compose{flex:none}

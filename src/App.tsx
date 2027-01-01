@@ -1,3 +1,8 @@
+import {usePrompts,visibleText} from './Prompts'
+import './prompts.css'
+import {GoldOrb,useProjects} from "./GoldOrb";
+import {useLayoutEffect} from "react";
+import {useAgent} from "./Agent";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { type UnlistenFn } from "@tauri-apps/api/event";
@@ -98,6 +103,14 @@ export default function App() {
   const [probeOpen, setProbeOpen] = useState(false);
   const [unread, setUnread] = useState(false);
   const [nearBottom, setNearBottom] = useState(true);
+  const agent = useAgent(expanded);
+  const jobs = useProjects(panelId==="main" && (agent.on || !expanded));
+  const projectRows = agent.on || jobs.some(j=>j.status==="进行中") ? jobs : [];
+  const windowRows = directory.length>1 ? directory : [];
+  const rowCount = projectRows.length+windowRows.length;
+  const liveIds = jobs.filter(j=>j.status==="进行中").map(j=>j.id);
+  if(chat.active) liveIds.push("web");
+  const [query,setQuery]=useState("");
   const [convOpen, setConvOpen] = useState(false);
   const [convs, setConvs] = useState<ConversationItem[]>([]);
   const [convLoading, setConvLoading] = useState(false);
@@ -113,6 +126,8 @@ export default function App() {
   const switchTimeoutRef = useRef<number | null>(null);
   const toastTimer = useRef<number | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const nearBottomRef = useRef(true);
+  const questionAnchorIdRef = useRef<string | null>(null);
   const taRef = useRef<HTMLTextAreaElement | null>(null);
   const pickingFileRef = useRef(false);
   const blurGuardUntilRef = useRef(0);
@@ -140,6 +155,7 @@ export default function App() {
     toastTimer.current = window.setTimeout(() => setToast(null), 3000);
   }, []);
 
+  const prompts=usePrompts(taRef,draft,setDraft,m=>showToast(m,"error"))
   // ------------------------------------------------------------ bootstrap + events
   useEffect(() => {
     let disposed = false;
@@ -176,7 +192,10 @@ export default function App() {
     unlisteners.push(
       panelWindow.listen<{ ok: boolean; message: string }>("dsf-new-chat-result", (e) => {
         if (e.payload.ok) {
+          questionAnchorIdRef.current = null;
+          prompts.openChat();
           setChat({ messages: [], active: null });
+          nearBottomRef.current = true;
           setNearBottom(true);
           invoke("update_panel_title", { title: "新对话" }).catch(() => {});
           showToast("已开启新对话", "info");
@@ -218,12 +237,15 @@ export default function App() {
           const mapped: ChatMessage[] = list.map((m) => ({
             id: uid("h"),
             role: m.role === "user" ? "user" : "assistant",
-            text: m.text || "",
+            text: m.role==="user"?visibleText(m.text||""):m.text||"",
             html: m.role === "assistant" && m.html ? m.html : undefined,
           }));
+          questionAnchorIdRef.current = null;
+          prompts.openChat(p.href);
           setChat({ messages: mapped, active: null });
           setConvs((prev) => prev.map((c) => ({ ...c, active: c.href === p.href })));
           setConvOpen(false);
+          nearBottomRef.current = true;
           setNearBottom(true);
           blurGuardUntilRef.current = Date.now() + 1200;
           getCurrentWindow().setFocus().catch(() => {});
@@ -301,10 +323,11 @@ export default function App() {
     ta.style.height = `${Math.min(ta.scrollHeight, 120)}px`;
   }, [draft, expanded]);
 
-  // escape closes the conversation drawer first, otherwise collapses the panel
+  // escape closes the history page first, otherwise collapses the panel
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || !expandedRef.current) return;
+      if (agent.escape()) return;
       if (convOpenRef.current) {
         if (!convSwitchingRef.current) setConvOpen(false);
         return;
@@ -313,7 +336,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [convOpen]);
+  }, [convOpen,agent]);
 
   // 多窗口同时展开时不能因焦点切换而自动收起；Esc 仍可收起当前窗口。
   const scrollToBottom = (smooth = false) => {
@@ -322,13 +345,36 @@ export default function App() {
     el.scrollTo({ top: el.scrollHeight, behavior: smooth ? "smooth" : "auto" });
   };
 
-  useEffect(() => {
-    if (!expanded || !nearBottom) return;
-    const id = requestAnimationFrame(() => scrollToBottom(false));
-    return () => cancelAnimationFrame(id);
-  }, [chat, expanded, nearBottom]);
+  // Let the newest question rise only as far as the top of the reading area.
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!expanded || agent.on || !el) return;
+    const align = () => {
+      const id = questionAnchorIdRef.current;
+      if (!id) {
+        if (nearBottomRef.current) el.scrollTop = el.scrollHeight;
+        return;
+      }
+      const question = el.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(id)}"]`);
+      if (!question) return;
+      el.scrollTop = Math.max(0, el.scrollTop + question.getBoundingClientRect().top - el.getBoundingClientRect().top - 16);
+      const near = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+      nearBottomRef.current = near;
+      setNearBottom(near);
+    };
+    align();
+    const observer = new ResizeObserver(align);
+    observer.observe(el);
+    const end = el.querySelector('.messages-end');
+    if (end?.previousElementSibling) observer.observe(end.previousElementSibling);
+    return () => observer.disconnect();
+  }, [chat, expanded, agent.on]);
 
-  // ------------------------------------------------------------ titlebar drag
+  function readManually() {
+    questionAnchorIdRef.current = null;
+    nearBottomRef.current = false;
+  }
+
   function onTitlebarPointerDown(e: React.PointerEvent<HTMLElement>) {
     if (e.button !== 0) return;
     const target = e.target as HTMLElement | null;
@@ -431,9 +477,9 @@ export default function App() {
 
   function showOrbDirectory(e: React.PointerEvent<HTMLDivElement>) {
     trackDirectoryPointer(e);
-    if (directory.length > 1 && !directoryOpenRef.current) {
+    if (rowCount > 1 && !directoryOpenRef.current) {
       directoryOpenRef.current = true;
-      invoke("show_orb_directory").catch((error) => {
+      invoke("show_orb_directory",{rows:rowCount}).catch((error) => {
         directoryOpenRef.current = false;
         setDirectoryOpen(false);
         showToast(String(error), "error");
@@ -652,17 +698,23 @@ export default function App() {
         thinking: "",
       },
     }));
+    questionAnchorIdRef.current = userMsg.id;
+    nearBottomRef.current = true;
     setDraft("");
     setAttachment(null);
     setNearBottom(true);
 
     const channel = new Channel<StreamEvent>();
-    channel.onmessage = (evt) => handleStreamEvent(evt, localId);
+    const turn=prompts.prepare(text)
+    channel.onmessage = (evt) => {
+      if(evt.type==="sent"||evt.type==="done"&&!evt.stopped)turn.ack(evt.href)
+      handleStreamEvent(evt,localId)
+    }
 
     try {
       const rid = await invoke<string>("chat_send", {
         payload: {
-          text,
+          text:turn.text,
           attachmentPath: att?.path ?? null,
           deepThink: !!page.deepThink,
           smartSearch: !!page.smartSearch,
@@ -736,7 +788,8 @@ export default function App() {
       showToast("请先登录 DeepSeek 再查看对话历史", "error");
       return;
     }
-    setConvOpen(true);
+    if(convOpen){if(!convSwitching)setConvOpen(false);return}
+    setQuery("");setConvOpen(true);
     requestConversations();
   }
 
@@ -797,7 +850,9 @@ export default function App() {
     const el = scrollRef.current;
     if (!el) return;
     const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
-    setNearBottom(dist < 80);
+    const nextNearBottom = dist < 2;
+    nearBottomRef.current = nextNearBottom;
+    setNearBottom(nextNearBottom);
   }
 
   function onAnswerClick(e: React.MouseEvent) {
@@ -812,6 +867,7 @@ export default function App() {
   }
 
   function onDraftKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if(prompts.handleKey(e))return
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       void handleSend();
@@ -830,6 +886,7 @@ export default function App() {
   const connClass = connecting ? "conn connecting" : !page.loggedIn ? "conn offline" : "conn online";
   const mascotStatus = connecting ? "connecting" : page.loggedIn ? "online" : "offline";
 
+  const matches=convOpen?convs.filter(c=>c.title.toLowerCase().includes(query.trim().toLowerCase())):[];
   const canSend = !chat.active && (draft.trim().length > 0 || !!attachment);
   const modeDisabled = !page.loggedIn || !page.composer || !!chat.active;
 
@@ -845,10 +902,14 @@ export default function App() {
         {directoryOpen && (
           <section className="orb-directory" aria-label="悬浮对话目录">
             <div className="orb-directory-head">
-              <span>悬浮对话</span>
+              <span>{projectRows.length?"项目与会话":"悬浮对话"}</span>
             </div>
             <div className="orb-directory-list">
-              {directory.map((item, index) => (
+              {projectRows.map(j=><button className="orb-directory-item" key={j.id} onClick={()=>{agent.openProject(j.id,j.sid);void handleExpand()}}>
+                 <span className="directory-title">{j.name}</span>
+                 <span style={{fontSize:12,color:"#111"}}>{j.status}</span>
+                </button>)}
+              {windowRows.map((item, index) => (
                 <button key={item.id} className="orb-directory-item" onClick={() => void handleOpenPanel(item.id)}>
                   <span className="directory-index">{index + 1}</span>
                   <span className={`directory-status${item.connected ? " online" : ""}`} />
@@ -859,7 +920,7 @@ export default function App() {
           </section>
         )}
         <div
-          className="orb"
+          className={liveIds.length?"orb working":"orb"}
           onPointerEnter={showOrbDirectory}
           onPointerDown={onOrbPointerDown}
           onPointerMove={onOrbPointerMove}
@@ -870,6 +931,7 @@ export default function App() {
           }}
         >
           <WhaleLogo size={96} status={mascotStatus} />
+          <GoldOrb ids={liveIds}/>
           {unread && <span className="orb-unread" />}
         </div>
       </div>
@@ -897,7 +959,13 @@ export default function App() {
             </div>
           </div>
           <div className="title-actions">
-            <button className="tbtn" aria-label="对话历史" onClick={handleOpenConversations}>
+            <button className={'tbtn agent-toggle '+(agent.on?'active':'')} aria-pressed={agent.on} onClick={()=>{setConvOpen(false);agent.toggle()}} aria-label="Agent">
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <rect x="4.5" y="6.5" width="15" height="14" rx="4"/>
+                <path d="M12 6.5V3m-1 0h2M2.5 12v3m19-3v3M9 11v2m6-2v2m-5 3.4q2 1.4 4 0"/>
+              </svg>
+            </button>
+            <button className="tbtn" aria-label="对话历史" onClick={agent.on?agent.show:handleOpenConversations}>
               <ListIcon />
             </button>
             <button className="tbtn" aria-label="最小化为悬浮球" onClick={collapseAnimated}>
@@ -909,8 +977,9 @@ export default function App() {
           </div>
         </header>
 
+        {agent.on?agent.view:<div style={{display:convOpen?"none":"contents"}}>
         <div className="messages-wrap">
-          <div className="messages" ref={scrollRef} onScroll={onMessagesScroll}>
+          <div className="messages" ref={scrollRef} onScroll={onMessagesScroll} onWheel={readManually} onTouchMove={readManually} onPointerDown={e=>{if(e.target===e.currentTarget)readManually()}} onKeyDown={e=>{if(["PageUp","PageDown","Home","End","ArrowUp","ArrowDown"].includes(e.key))readManually()}}>
             {connecting && (
               <div className="login-banner soft">
                 <div className="login-text">
@@ -941,15 +1010,6 @@ export default function App() {
               </div>
             )}
 
-            {chat.messages.length === 0 && !chat.active && (
-              <div className="welcome">
-                <div className="welcome-logo">
-                  <WhaleLogo size={72} />
-                </div>
-                <div className="welcome-title">主人，有何吩咐？</div>
-              </div>
-            )}
-
             {chat.messages.map((m) => (
               <MessageItem key={m.id} message={m} onAnswerClick={onAnswerClick} />
             ))}
@@ -965,6 +1025,8 @@ export default function App() {
               aria-label="回到底部"
               onClick={() => {
                 setNearBottom(true);
+                questionAnchorIdRef.current = null;
+                nearBottomRef.current = true;
                 scrollToBottom(true);
               }}
             >
@@ -1002,11 +1064,15 @@ export default function App() {
             </div>
 
             <div className="composer">
+            {prompts.bar(!!chat.active)}
             <textarea
               ref={taRef}
               className="composer-input"
               value={draft}
-              onChange={(e) => setDraft(e.target.value)}
+              onChange={(e) => {setDraft(e.target.value);prompts.scan(e.target)}}
+              onClick={e=>prompts.scan(e.currentTarget)}
+              onKeyUp={e=>{if(["ArrowLeft","ArrowRight","Home","End"].includes(e.key))prompts.scan(e.currentTarget)}}
+              onBlur={prompts.close}
               onKeyDown={onDraftKeyDown}
               rows={1}
               placeholder="给 DeepSeek 发送消息"
@@ -1034,6 +1100,7 @@ export default function App() {
                 >
                   <GlobeIcon />
                 </button>
+                {prompts.button(!!chat.active)}
               </div>
 
               <div className="composer-right">
@@ -1063,24 +1130,15 @@ export default function App() {
             </div>
             </div>
           </div>
-        </footer>
+        </footer></div>}
 
-        {convOpen && (
-          <div
-            className="conv-overlay"
-            onPointerDown={(e) => {
-              if (e.target === e.currentTarget && !convSwitching) setConvOpen(false);
-            }}
-          >
-            <aside className="conv-drawer">
-              <div className="conv-head">
-                <div className="conv-head-title">
-                  <ListIcon />
-                  <span>对话历史</span>
-                </div>
-                <div className="conv-head-actions">
+        {convOpen && !agent.on && (
+          <section className="ag" aria-label="对话历史">
+              <div className="ag-row ag-heading">
+                <b>对话历史</b>
+                <div className="ag-tools" role="group" aria-label="历史操作">
                   <button
-                    className={`conv-icon-btn${convLoading ? " spinning" : ""}`}
+                    className={`tbtn ag-icon${convLoading ? " spinning" : ""}`}
                     aria-label="刷新列表"
                     onClick={() => requestConversations()}
                     disabled={convLoading || convSwitching}
@@ -1088,7 +1146,7 @@ export default function App() {
                     <RefreshIcon />
                   </button>
                   <button
-                    className="conv-icon-btn"
+                    className="tbtn ag-icon"
                     aria-label="关闭"
                     onClick={() => setConvOpen(false)}
                     disabled={convSwitching}
@@ -1098,7 +1156,8 @@ export default function App() {
                 </div>
               </div>
 
-              <div className="conv-body">
+              <input type="search" aria-label="搜索对话" placeholder="搜索对话" value={query} onChange={e=>setQuery(e.target.value)} />
+              <div className="ag-scroll">
                 {convLoading && convs.length === 0 && (
                   <div className="conv-state">
                     <span className="spinner" />
@@ -1116,29 +1175,23 @@ export default function App() {
                 {!convLoading && !convError && convs.length === 0 && (
                   <div className="conv-state">还没有可显示的对话</div>
                 )}
-                {convs.map((c, i) => {
+                {!convLoading && !convError && convs.length>0 && !matches.length && <p>没有匹配的对话</p>}
+                {matches.map(c => {
                   const isSwitching = convSwitching && convSwitchingHref === c.href;
                   return (
                     <button
                       key={c.href}
-                      className={`conv-item${c.active ? " active" : ""}${isSwitching ? " switching" : ""}`}
+                      className={c.active?"ag-session selected":"ag-session"} aria-current={c.active || undefined}
                       title={c.title}
                       disabled={convSwitching}
                       onClick={() => void chooseConversation(c)}
                     >
-                      <span className="conv-item-index">{i + 1}</span>
-                      <span className="conv-item-title">{c.title}</span>
-                      {isSwitching ? (
-                        <span className="spinner" />
-                      ) : c.active ? (
-                        <span className="conv-badge">当前</span>
-                      ) : null}
+                      {c.title}{isSwitching && <span className="spinner" />}
                     </button>
                   );
                 })}
               </div>
-            </aside>
-          </div>
+          </section>
         )}
 
         {toast && (
@@ -1180,7 +1233,7 @@ function MessageItem({
 }) {
   if (message.role === "user") {
     return (
-      <div className="msg user">
+      <div className="msg user" data-message-id={message.id}>
         {message.attachmentName && (
           <span className="msg-attach">
             <FileIcon />
@@ -1265,9 +1318,10 @@ function AssistantRow({ children }: { children: ReactNode }) {
 
 function ActiveMessage({ turn }: { turn: ActiveTurn }) {
   const waiting = !turn.answer;
+  const onlyWaiting = waiting && !turn.thinking;
   return (
     <AssistantRow>
-      <div className="msg assistant">
+      <div className={`msg assistant${onlyWaiting ? " is-waiting-only" : ""}`}>
         {turn.thinking && (
           <details className="thinking" open={!turn.answer}>
             <summary>
@@ -1488,3 +1542,4 @@ function XIcon() {
     </svg>
   );
 }
+

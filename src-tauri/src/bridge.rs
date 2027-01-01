@@ -301,7 +301,7 @@ fn handle_page_message(
         }
         "sent" => {
             if active_matches(&panel, &rid) {
-                forward(&panel, json!({"type": "sent", "requestId": rid}));
+                forward(&panel, json!({"type": "sent", "href":msg.get("href"), "requestId": rid}));
             }
         }
         "stop_requested" => {
@@ -315,7 +315,7 @@ fn handle_page_message(
                 let text = msg.get("text").and_then(|v| v.as_str()).unwrap_or("");
                 let html = msg.get("html").and_then(|v| v.as_str()).unwrap_or("");
                 let stopped = msg.get("stopped").and_then(|v| v.as_bool()).unwrap_or(false);
-                forward(&panel, json!({"type": "done", "requestId": rid, "text": text, "html": html, "stopped": stopped}));
+                forward(&panel, json!({"type": "done", "href":msg.get("href"), "requestId": rid, "text": text, "html": html, "stopped": stopped}));
                 clear_active_if(&panel, &rid);
             }
         }

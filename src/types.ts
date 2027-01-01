@@ -45,9 +45,9 @@ export type StreamEvent =
   | { type: "thinking"; requestId: string; text: string }
   | { type: "thinkingReplace"; requestId: string; text: string }
   | { type: "attachment"; requestId: string; state: string; detail: string }
-  | { type: "sent"; requestId: string }
+  | { type: "sent"; href?:string; requestId: string }
   | { type: "stopRequested"; requestId: string; clicked: boolean }
-  | { type: "done"; requestId: string; text: string; html: string; stopped: boolean }
+  | { type: "done"; href?:string; requestId: string; text: string; html: string; stopped: boolean }
   | { type: "error"; requestId: string; code: string; message: string };
 
 export interface ChatMessage {
