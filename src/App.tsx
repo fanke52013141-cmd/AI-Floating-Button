@@ -1131,19 +1131,17 @@ export default function App() {
                 >
                   <PaperclipIcon />
                 </button>
-                {chat.active && (
-                  <button className="send-btn stop" aria-label="停止生成" onClick={() => void handleStop()}>
-                    <StopIcon />
-                  </button>
-                )}
                 <button
-                  className="send-btn"
-                  aria-label={chat.active ? "追加发送" : "发送"}
-                  title={chat.active ? "追加发送，当前回复结束后自动发送" : "发送"}
-                  disabled={!canSend}
-                  onClick={() => void handleSend()}
+                  className={"send-btn" + (chat.active && !canSend ? " stop" : "")}
+                  aria-label={canSend ? (chat.active ? "追加发送" : "发送") : chat.active ? "停止生成" : "发送"}
+                  title={canSend ? (chat.active ? "追加发送，当前回复结束后自动发送" : "发送") : chat.active ? "停止生成" : "发送"}
+                  disabled={!chat.active && !canSend}
+                  onClick={() => {
+                    if (canSend) void handleSend();
+                    else if (chat.active) void handleStop();
+                  }}
                 >
-                  <UpIcon />
+                  {chat.active && !canSend ? <StopIcon /> : <UpIcon />}
                 </button>
               </div>
             </div>

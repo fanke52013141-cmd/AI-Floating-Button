@@ -46,6 +46,8 @@ export function useAgent(expanded:boolean){
  const [tags,setTags]=useState<Record<string,RefItem[]>>({})
  const refs=tags[key]||[]
  const text=[...refs.map(r=>r.value),draft].filter(Boolean).join(' ')
+ const hasText=!!text.trim()
+ useEffect(()=>{if(confirmStop)stop(false)},[text])
  const creating=useRef(new Map<string,Promise<string>>())
  const current=useRef(key)
  current.current=key
@@ -217,12 +219,17 @@ export function useAgent(expanded:boolean){
  <footer className="composer-area">
  <ComposerFrame thinking={sending||running} replying={speaking}>
  <Picker actions={<>
-    {running&&
-     <button className="send-btn stop" aria-label={confirmStop?'确认停止当前轮次':'停止'} disabled={busy}
-      onClick={()=>confirmStop?run(async()=>{await call('cancel',{project:pid,id:sid});stop(false)}):stop(true)}>
-     <StopIcon/>
-    </button>}
-    <button className="send-btn" aria-label={running?'追加发送':'发送'} title={running?'追加发送，当前任务结束后执行':'发送'} disabled={busy||!!connection||!text.trim()||!!sid&&!hist} onClick={send}><UpIcon/></button>
+    <button className={'send-btn'+(hasText||!running?'':' stop')}
+     aria-label={hasText?(running?'追加发送':'发送'):running?(confirmStop?'确认停止当前轮次':'停止'):'发送'}
+     title={hasText?(running?'追加发送，当前任务结束后执行':'发送'):running?(confirmStop?'再次点击停止':'停止'):'发送'}
+     disabled={hasText?(busy||!!connection||!!sid&&!hist):(!running||busy)}
+     onClick={()=>{
+      if(hasText){send();return}
+      if(confirmStop)void run(async()=>{await call('cancel',{project:pid,id:sid});stop(false)})
+      else stop(true)
+     }}>
+     {hasText||!running?<UpIcon/>:<StopIcon/>}
+    </button>
   </>} label={project?.name||"Agent"} project={pid} id={sid} draft={draft} refs={refs} busy={busy} ensure={ensure} send={send} update={(v,r)=>{setDrafts(d=>({...d,[key]:v}));setTags(t=>({...t,[key]:r}))}} >
   <button className="mode-pill icon-only" aria-label="打开 Harness" disabled={busy} onClick={launch}><ExternalIcon/></button>
   <button className="mode-pill model-pill" aria-label="设置模型" title={selected?`${selected.label} · ${selected.source} · ${selected.model}`:'沿用当前会话的模型'} disabled={busy} onClick={settings}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round"><path d={chip}/></svg><span>{selected?.label||'沿用会话模型'}</span></button>
