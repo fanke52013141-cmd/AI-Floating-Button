@@ -266,7 +266,7 @@ fn create_panel(app: AppHandle, window: WebviewWindow) -> Result<String, String>
     result
 }
 
-fn create_panel_inner(app: AppHandle, _window: WebviewWindow) -> Result<String, String> {
+fn create_panel_inner(app: AppHandle, window: WebviewWindow) -> Result<String, String> {
     log_line(&app, "create_panel invoked");
     let number = app
         .state::<AppState>()
@@ -337,7 +337,32 @@ fn create_panel_inner(app: AppHandle, _window: WebviewWindow) -> Result<String, 
     bridge::register_bridge(&app, panel.id.clone(), panel.deepseek_label.clone())?;
     log_line(&app, &format!("panel bridge registered: {id}"));
     start_adapter_injector(app.clone(), panel.deepseek_label.clone());
-    let _ = main.show();
+    // Position the hidden window on the source monitor before its first paint.
+    let (wx, wy, ww, wh) = current_work_rect(&app, &window);
+    let pos = window.outer_position().map_err(|e| e.to_string())?;
+    let size = window.outer_size().map_err(|e| e.to_string())?;
+    let gap = (8.0 * window.scale_factor().unwrap_or(1.0)).round() as i32;
+    let (width, height) = (size.width as i32, size.height as i32);
+    let occupied: Vec<_> = app.state::<AppState>().infos().into_iter()
+        .filter(|p| p.expanded && p.id != id)
+        .filter_map(|p| app.get_webview_window(&p.id))
+        .filter_map(|w| Some((w.outer_position().ok()?, w.outer_size().ok()?)))
+        .collect();
+    let y = pos.y.clamp(wy, (wy + wh - height).max(wy));
+    let right = (wx + ww - width).max(wx);
+    let step = width + gap;
+    let x = (1..=ww / step + 1)
+        .flat_map(|n| [pos.x + n * step, pos.x - n * step])
+        .map(|x| x.clamp(wx, right))
+        .min_by_key(|x| occupied.iter().map(|(p,s)| {
+            let dx = (*x + width).min(p.x + s.width as i32) - (*x).max(p.x);
+            let dy = (y + height).min(p.y + s.height as i32) - y.max(p.y);
+            i64::from(dx.max(0)) * i64::from(dy.max(0))
+        }).sum::<i64>())
+        .unwrap_or(wx);
+    main.set_position(PhysicalPosition::new(x, y)).map_err(|e| e.to_string())?;
+    main.set_size(size).map_err(|e| e.to_string())?;
+    panel.expanded.store(true, Ordering::SeqCst);
     expand_panel_by_id(&app, &id)?;
     log_line(&app, &format!("panel created: {id}"));
     Ok(id)
@@ -605,8 +630,9 @@ fn stop_generation(app: AppHandle, window: WebviewWindow) -> Result<(), String> 
 #[tauri::command]
 fn new_chat(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
     let panel = panel_for(&app, &window)?;
-    *panel.title.lock().unwrap() = "新对话".into();
-    emit_directory(&app);
+    if panel.active.lock().unwrap().is_some() {
+        return Err("请先等待当前回复结束或停止生成".into());
+    }
     app.get_webview_window(&panel.deepseek_label)
         .ok_or("DeepSeek 网页窗口不存在")?
         .eval("window.__DSF__ ? window.__DSF__.newChat() : null;")

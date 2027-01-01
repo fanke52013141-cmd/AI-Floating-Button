@@ -198,7 +198,11 @@ export default function App() {
           nearBottomRef.current = true;
           setNearBottom(true);
           invoke("update_panel_title", { title: "新对话" }).catch(() => {});
-          showToast("已开启新对话", "info");
+          setConvOpen(false);
+          setDraft("");
+          setAttachment(null);
+          setConvs(prev=>prev.map(c=>({...c,active:false})));
+          requestAnimationFrame(()=>taRef.current?.focus());
         } else {
           showToast(e.payload.message || "无法开启新对话", "error");
         }
@@ -426,12 +430,15 @@ export default function App() {
     collapseAnimated();
   }
 
+  const creatingPanel=useRef(false)
   async function handleCreatePanel() {
+    if(creatingPanel.current)return
+    creatingPanel.current=true
     try {
       await invoke<string>("create_panel");
     } catch (e) {
       showToast(String(e), "error");
-    }
+    } finally { creatingPanel.current=false }
   }
 
   async function handleExpandAll() {
@@ -749,6 +756,8 @@ export default function App() {
   }
 
   async function handleNewChat() {
+    if(agent.on){agent.fresh();return}
+    if(convSwitching)return
     if (chat.active) {
       showToast("请先等待当前回复结束或停止生成", "info");
       return;
@@ -947,7 +956,10 @@ export default function App() {
               <WhaleLogo size={40} status={mascotStatus} />
             </span>
             <div className="brand-actions">
-              <button className="tbtn" aria-label="新开悬浮窗" onClick={() => void handleCreatePanel()}>
+              <button className="tbtn" aria-label="全新对话" onClick={() => void handleNewChat()}>
+                <NewChatIcon />
+              </button>
+              <button className="tbtn" aria-label="新建对话弹窗" onClick={() => void handleCreatePanel()}>
                 <NewWindowIcon />
               </button>
               <button className="tbtn" aria-label="全部悬浮窗均匀展开" onClick={() => void handleExpandAll()}>
@@ -1378,6 +1390,15 @@ function WhaleLogo({
 }
 
 function NewWindowIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M7 5V4a2 2 0 0 1 2-2h11a2 2 0 0 1 2 2v12l-3-2.5"/>
+      <path d="M2 21.5V9a2 2 0 0 1 2-2h10.5a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6Z"/>
+    </svg>
+  );
+}
+
+function NewChatIcon() {
   return (
     <svg viewBox="0 0 24 24" fill="none">
       <g stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">

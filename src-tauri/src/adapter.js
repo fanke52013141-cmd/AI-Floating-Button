@@ -732,20 +732,37 @@
     return clicked;
   }
 
-  function newChat() {
-    var els = document.querySelectorAll("button, [role='button'], a");
-    for (var i = 0; i < els.length; i++) {
-      var el = els[i];
-      if (!isVisible(el)) continue;
-      var t = (textOf(el) + " " + ariaOf(el)).trim();
-      if (t.length <= 24 && /开启新对话|新对话|new chat/i.test(t)) {
-        el.click();
-        post({ kind: "new_chat_result", ok: true });
-        return true;
+  // Keep the existing WebView alive. Only confirm after the previous thread is gone.
+  var openingChat = false;
+  async function newChat() {
+    if (openingChat) return;
+    openingChat = true;
+    try {
+      if (current || isGenerating()) throw Error("请先等待当前回复结束或停止生成");
+      function blank() {
+        return !location.pathname.includes("/chat/s/") && !!findComposer() && !answerNodes().length;
       }
-    }
-    post({ kind: "new_chat_result", ok: false, message: "没有找到“开启新对话”按钮" });
-    return false;
+      if (!blank()) {
+        var els = document.querySelectorAll("button, [role='button'], a");
+        var target = Array.from(els).find(function (el) {
+          if (!isVisible(el) || el.closest('a[href*="/chat/s/"]')) return false;
+          return /^(开启新对话|新对话|新建对话|new chat)(?:\s|$)/i.test(textOf(el)) ||
+            /开启新对话|新建对话|new chat/i.test(ariaOf(el));
+        });
+        // DeepSeek also renders the sidebar action as nested divs without a role.
+        if (!target) target = Array.from(document.querySelectorAll('div,span')).reverse().find(function (el) {
+          return !el.closest('a[href*="/chat/s/"],.ds-message,.ds-markdown') &&
+            /^(开启新对话|新建对话|New chat)$/i.test(el.textContent.trim()) && isVisible(el);
+        });
+        if (!target) throw Error("没有找到网页的新对话按钮");
+        target.click();
+        for (var i=0; i<100 && !blank(); i++) await sleep(25);
+        if (!blank()) throw Error("网页未切换到新对话，请重试");
+      }
+      post({kind:"new_chat_result",ok:true});
+    } catch (e) {
+      post({kind:"new_chat_result",ok:false,message:e.message});
+    } finally { openingChat=false; }
   }
 
   // ---------------------------------------------------------------- conversations

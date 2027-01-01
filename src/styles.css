@@ -1579,3 +1579,9 @@ button:disabled {
 .orb.working .whale-body{animation:busy-whale 1.1s ease-in-out infinite}
 @keyframes busy-whale{50%{transform:translateY(-2px)}}
 @media(prefers-reduced-motion:reduce){.orb.working .whale-body{animation:none}}
+
+@media (max-width: 340px) {
+  .titlebar .brand-actions, .titlebar .title-actions, .titlebar .brand { gap: 0; }
+  .titlebar .tbtn { width: 26px; }
+  .titlebar { padding-inline: 4px; gap: 1px; }
+}

@@ -148,5 +148,9 @@ export function useAgent(expanded:boolean){
  <div className="ag-row"><button onClick={launch}>打开 Harness ↗</button>
  {hist?.active?<button onClick={()=>confirmStop?run(async()=>{await call('cancel',{project:pid,id:sid});stop(false)}):stop(true)}>{confirmStop?'确认停止当前轮次':'停止'}</button>:<button className="ag-gold" disabled={busy||!text.trim()||!!sid&&!hist} onClick={send}>{busy?'处理中…':'发送'}</button>}</div></div></>}
  </section>
- return {on,view,show,openProject(p:string,id:string){setOn(true);setPermit(undefined);choose(p,id)},toggle(){setUnlink(false);setOn(!on);setError('');refresh()},escape(){if(!on)return false;if(unlink){setUnlink(false);return true}if(permit){setPermit(undefined);return true}if(drawer&&project?.enabled){setDrawer(false);return true}return false}}
+ return {on,view,show,fresh(){
+  if(busy)return
+  if(drawer||!project?.enabled){show();setError("请在目标项目旁点击「＋ 新对话」");return}
+  choose(pid)
+ },openProject(p:string,id:string){setOn(true);setPermit(undefined);choose(p,id)},toggle(){setUnlink(false);setOn(!on);setError('');refresh()},escape(){if(!on)return false;if(unlink){setUnlink(false);return true}if(permit){setPermit(undefined);return true}if(drawer&&project?.enabled){setDrawer(false);return true}return false}}
 }
