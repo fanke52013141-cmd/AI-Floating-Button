@@ -1,14 +1,15 @@
+import {ComposerFrame,MessageItem,AssistantRow,WhaleLogo,ExternalIcon,ChevronDownIcon,DeepThinkIcon,PaperclipIcon,UpIcon,StopIcon,FileIcon} from "./ChatUI"
 import {usePrompts,visibleText} from './Prompts'
 import './prompts.css'
 import {GoldOrb,useProjects} from "./GoldOrb";
 import {useLayoutEffect} from "react";
 import {useAgent} from "./Agent";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import DOMPurify from "dompurify";
-import { marked } from "marked";
+
+
 import {
   EMPTY_PAGE,
   type ActiveTurn,
@@ -45,36 +46,6 @@ function uid(prefix = "m"): string {
 function baseName(path: string): string {
   const parts = path.split(/[\\/]/);
   return parts[parts.length - 1] || path;
-}
-
-function sanitize(html: string): string {
-  return DOMPurify.sanitize(html, {
-    FORBID_TAGS: [
-      "button",
-      "svg",
-      "style",
-      "script",
-      "iframe",
-      "form",
-      "input",
-      "textarea",
-      "select",
-      "option",
-      "link",
-      "meta",
-      "noscript",
-    ],
-    FORBID_ATTR: ["style", "onerror", "onclick", "onload"],
-  }) as string;
-}
-
-function renderMarkdownLite(text: string): string {
-  try {
-    const html = marked.parse(text, { async: false, gfm: true, breaks: true }) as string;
-    return sanitize(html);
-  } catch {
-    return "";
-  }
 }
 
 function activeLabel(a: ActiveTurn): string {
@@ -864,17 +835,6 @@ export default function App() {
     setNearBottom(nextNearBottom);
   }
 
-  function onAnswerClick(e: React.MouseEvent) {
-    const target = e.target as HTMLElement;
-    const a = target.closest("a");
-    if (!a) return;
-    e.preventDefault();
-    const href = a.getAttribute("href") || "";
-    if (/^https?:\/\//i.test(href)) {
-      invoke("open_external", { url: href }).catch(() => {});
-    }
-  }
-
   function onDraftKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
     if(prompts.handleKey(e))return
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -977,7 +937,7 @@ export default function App() {
                 <path d="M12 6.5V3m-1 0h2M2.5 12v3m19-3v3M9 11v2m6-2v2m-5 3.4q2 1.4 4 0"/>
               </svg>
             </button>
-            <button className="tbtn" aria-label="对话历史" onClick={agent.on?agent.show:handleOpenConversations}>
+            <button className="tbtn" aria-label={agent.on?"项目与会话":"对话历史"} onClick={agent.on?agent.show:handleOpenConversations}>
               <ListIcon />
             </button>
             <button className="tbtn" aria-label="最小化为悬浮球" onClick={collapseAnimated}>
@@ -1023,7 +983,7 @@ export default function App() {
             )}
 
             {chat.messages.map((m) => (
-              <MessageItem key={m.id} message={m} onAnswerClick={onAnswerClick} />
+              <MessageItem key={m.id} message={m} />
             ))}
 
             {chat.active && <ActiveMessage turn={chat.active} />}
@@ -1065,17 +1025,7 @@ export default function App() {
             </div>
           )}
 
-          <div className="composer-wrap">
-            <div className="composer-peek" aria-hidden="true">
-              <span className="peek-bubble b1" />
-              <span className="peek-bubble b2" />
-              <span className="peek-bubble b3" />
-              <span className="peek-whale">
-                <WhaleLogo size={86} />
-              </span>
-            </div>
-
-            <div className="composer">
+          <ComposerFrame thinking={!!chat.active&&!chat.active.answer} replying={!!chat.active?.answer}>
             {prompts.bar(!!chat.active)}
             <textarea
               ref={taRef}
@@ -1140,8 +1090,7 @@ export default function App() {
                 )}
               </div>
             </div>
-            </div>
-          </div>
+          </ComposerFrame>
         </footer></div>}
 
         {convOpen && !agent.on && (
@@ -1236,98 +1185,6 @@ export default function App() {
 
 // ---------------------------------------------------------------- message views
 
-function MessageItem({
-  message,
-  onAnswerClick,
-}: {
-  message: ChatMessage;
-  onAnswerClick: (e: React.MouseEvent) => void;
-}) {
-  if (message.role === "user") {
-    return (
-      <div className="msg user" data-message-id={message.id}>
-        {message.attachmentName && (
-          <span className="msg-attach">
-            <FileIcon />
-            {message.attachmentName}
-          </span>
-        )}
-        <span className="msg-user-text">{message.text}</span>
-      </div>
-    );
-  }
-
-  if (message.error) {
-    return (
-      <AssistantRow>
-        <div className="msg assistant error">
-          <span className="err-badge">!</span>
-          <span>{message.error}</span>
-        </div>
-      </AssistantRow>
-    );
-  }
-
-  const thinkBlock = message.thinking ? (
-    <details className="thinking">
-      <summary>
-        <span className="think-spark">
-          <DeepThinkIcon />
-        </span>
-        深度思考过程
-      </summary>
-      <div className="thinking-body">{message.thinking}</div>
-    </details>
-  ) : null;
-
-  if (message.html) {
-    const clean = sanitize(message.html);
-    if (clean.trim()) {
-      return (
-        <AssistantRow>
-          <div className="msg assistant">
-            {thinkBlock}
-            <div className="answer-html" onClick={onAnswerClick} dangerouslySetInnerHTML={{ __html: clean }} />
-          </div>
-        </AssistantRow>
-      );
-    }
-  }
-
-  if (message.text) {
-    const mdHtml = renderMarkdownLite(message.text);
-    if (mdHtml.trim()) {
-      return (
-        <AssistantRow>
-          <div className="msg assistant">
-            {thinkBlock}
-            <div className="answer-html" onClick={onAnswerClick} dangerouslySetInnerHTML={{ __html: mdHtml }} />
-          </div>
-        </AssistantRow>
-      );
-    }
-  }
-
-  return (
-    <AssistantRow>
-      <div className="msg assistant">
-        <span className="plain-note">{message.stopped ? "（已停止生成）" : "（无内容）"}</span>
-      </div>
-    </AssistantRow>
-  );
-}
-
-function AssistantRow({ children }: { children: ReactNode }) {
-  return (
-    <div className="msg-row">
-      <span className="msg-avatar" aria-hidden="true">
-        <WhaleLogo size={34} />
-      </span>
-      {children}
-    </div>
-  );
-}
-
 function ActiveMessage({ turn }: { turn: ActiveTurn }) {
   const waiting = !turn.answer;
   const onlyWaiting = waiting && !turn.thinking;
@@ -1368,26 +1225,6 @@ function ActiveMessage({ turn }: { turn: ActiveTurn }) {
 }
 
 // ---------------------------------------------------------------- icons
-
-function WhaleLogo({
-  size = 24,
-  status,
-}: {
-  size?: number;
-  status?: "online" | "offline" | "connecting";
-}) {
-  return (
-    <span
-      className={`whale-logo${status ? ` status-${status}` : ""}`}
-      style={{ width: size, height: size }}
-      role="img"
-      aria-label={status ? `鲸鱼娘，${status === "online" ? "已连接" : status === "offline" ? "未连接" : "连接中"}` : "鲸鱼娘"}
-    >
-      <img className="whale-body" src="/whale-body.png" alt="" draggable={false} />
-      <img className="whale-bubble" src="/whale-bubble.png" alt="" draggable={false} />
-    </span>
-  );
-}
 
 function NewWindowIcon() {
   return (
@@ -1448,15 +1285,6 @@ function MinusIcon() {
   );
 }
 
-function ExternalIcon() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M14 4h6v6M20 4l-9 9" />
-      <path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4" />
-    </svg>
-  );
-}
-
 function PulseIcon() {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
@@ -1483,14 +1311,6 @@ function ListIcon() {
   );
 }
 
-function ChevronDownIcon() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M6 9l6 6 6-6" />
-    </svg>
-  );
-}
-
 function RefreshIcon() {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
@@ -1502,56 +1322,12 @@ function RefreshIcon() {
   );
 }
 
-function DeepThinkIcon() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M9.6 4.4A3.1 3.1 0 0 0 6.7 8a3 3 0 0 0-1.2 5.4 3.1 3.1 0 0 0 2.7 4.7 3 3 0 0 0 3.3 1.5V4.8a2.1 2.1 0 0 0-1.9-.4Z" />
-      <path d="M14.4 4.4A3.1 3.1 0 0 1 17.3 8a3 3 0 0 1 1.2 5.4 3.1 3.1 0 0 1-2.7 4.7 3 3 0 0 1-3.3 1.5V4.8a2.1 2.1 0 0 1 1.9-.4Z" />
-      <path d="M8.4 9.4c1 .2 1.8.8 2.2 1.7M15.6 9.4c-1 .2-1.8.8-2.2 1.7M8.8 14.3c.9 0 1.7.4 2.2 1.1M15.2 14.3c-.9 0-1.7.4-2.2 1.1" />
-    </svg>
-  );
-}
-
 function GlobeIcon() {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
       <circle cx="12" cy="12" r="8.5" />
       <path d="M3.6 12h16.8" />
       <path d="M12 3.5c2.5 2.3 3.9 5.3 3.9 8.5s-1.4 6.2-3.9 8.5c-2.5-2.3-3.9-5.3-3.9-8.5s1.4-6.2 3.9-8.5Z" />
-    </svg>
-  );
-}
-
-function PaperclipIcon() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M20.5 11.5 12.2 19.8a5 5 0 0 1-7.1-7.1l8.6-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.4 8.4a1.7 1.7 0 0 1-2.4-2.4l7.6-7.6" />
-    </svg>
-  );
-}
-
-function UpIcon() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M21 3 10.2 13.8" />
-      <path d="M21 3 14.3 21l-4.1-8.2L2 8.7 21 3Z" />
-    </svg>
-  );
-}
-
-function StopIcon() {
-  return (
-    <svg viewBox="0 0 24 24" fill="currentColor">
-      <rect x="7" y="7" width="10" height="10" rx="2" />
-    </svg>
-  );
-}
-
-function FileIcon() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z" />
-      <path d="M14 3v5h5" />
     </svg>
   );
 }

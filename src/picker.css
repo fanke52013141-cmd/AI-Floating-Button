@@ -6,7 +6,14 @@
 .pick-list{max-height:min(32vh,260px);padding:4px}
 .pick-list button{text-align:left;width:100%;font-size:14px}
 .pick-list small{margin:3px 0 0;font-weight:400}
-.ag .pick-current,.ag .pick-tabs [aria-pressed=true],.ag .pick-tags button{background:#ffedb9}
+.agent-chat .pick-current,.agent-chat .pick-tabs [aria-pressed=true],.agent-chat .pick-tags button{background:#ffedb9}
 .pick-tags{max-height:68px;flex-wrap:wrap;margin-bottom:6px}
-.ag .pick-tags button{font-size:13px;padding:5px 8px;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ag-compose{flex:none}
+.agent-chat .pick-tags button{font-size:13px;padding:5px 8px;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+
+.pick-panel button{padding:7px 9px;border-radius:9px;color:#70501b}
+.pick-panel button:hover{background:#ffe4a1}
+.pick-list b,.pick-list small{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.pick-list small{color:#897146}
+.pick-tags button{color:#70501b;border-radius:9px}
+.pick-panel{bottom:calc(100% + 20px);left:-16px}

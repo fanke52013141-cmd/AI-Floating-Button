@@ -1,3 +1,4 @@
+import {ComposerFrame,MessageItem,ChevronDownIcon,ExternalIcon,UpIcon,StopIcon} from "./ChatUI"
 import {AgentPicture,type Picture} from './AgentPicture'
 import {Picker,type RefItem} from './Picker'
 import {useLayoutEffect,useState,useEffect,useRef} from "react"
@@ -18,6 +19,10 @@ export function useAgent(expanded:boolean){
  const [permit,setPermit]=useState<Project>(),[hist,history]=useState<History>()
  const [limit,setLimit]=useState(50),[drafts,setDrafts]=useState<Record<string,string>>({})
  const [revision,bump]=useState(0),[confirmStop,stop]=useState(false)
+ const [speaking,speak]=useState(false)
+ useEffect(()=>{if(!expanded||!on||drawer){lastReply.current=undefined;speak(false)}},[expanded,on,drawer])
+ const lastReply=useRef<string|undefined>(undefined)
+ const [sending,setSending]=useState(false)
  const scroll=useRef<HTMLDivElement>(null),sticky=useRef(true),lock=useRef(false)
  const pin=useRef(false),[below,setBelow]=useState(false)
  const project=data?.projects.find(p=>p.id===pid)
@@ -48,7 +53,7 @@ export function useAgent(expanded:boolean){
  }
  const refresh=()=>bump(n=>n+1)
  const show=()=>{setUnlink(false);setDrawer(true);search('');setPermit(undefined);refresh()}
- const choose=(p:string,id='')=>{setPid(p);setSid(id);setDrawer(false);history(undefined);setError('');setLimit(50);sticky.current=true;pin.current=false;setBelow(false);stop(false);refresh()}
+ const choose=(p:string,id='')=>{lastReply.current=undefined;speak(false);setPid(p);setSid(id);setDrawer(false);history(undefined);setError('');setLimit(50);sticky.current=true;pin.current=false;setBelow(false);stop(false);refresh()}
  useEffect(()=>{
   if(!on||!expanded||busy)return
   let dead=false,t:number
@@ -63,6 +68,11 @@ export function useAgent(expanded:boolean){
     if(!drawer&&sid){
      const h=await call<History>('history',{project:pid,id:sid,limit})
      if(dead)return
+     const last=h.messages.at(-1)
+     const reply=last?.role==='assistant'?h.messages.length+'|'+last.text:''
+     if(lastReply.current!==undefined&&reply&&reply!==lastReply.current)speak(true)
+     else speak(false)
+     lastReply.current=reply
      history(h)
     }
     if(!dead)t=window.setTimeout(tick,drawer||!sid?5000:1800)
@@ -74,7 +84,7 @@ export function useAgent(expanded:boolean){
  useLayoutEffect(()=>{
   const el=scroll.current
   if(!el||drawer||!on||!expanded)return
-  const user=el.querySelectorAll<HTMLElement>('.ag-message.user')
+  const user=el.querySelectorAll<HTMLElement>('.msg.user')
   const last=user[user.length-1]
   if(pin.current&&last)el.scrollTop+=last.getBoundingClientRect().top-el.getBoundingClientRect().top-8
   else if(sticky.current)el.scrollTop=el.scrollHeight
@@ -84,11 +94,13 @@ export function useAgent(expanded:boolean){
  async function run(fn:()=>Promise<void>){
   if(lock.current)return
   lock.current=true;setBusy(true);setError('')
-  try{await fn()}catch(e){setError(String(e))}finally{lock.current=false;setBusy(false);refresh()}
+  try{await fn()}catch(e){setError(String(e))}finally{setSending(false);lock.current=false;setBusy(false);refresh()}
  }
  function send(){
   if(!text.trim()||!project?.enabled||hist?.active||busy||sid&&!hist)return
   void run(async()=>{
+   setSending(true);speak(false)
+   if(!sid)lastReply.current=""
    const id=await ensure()
    sticky.current=true;pin.current=true
    const a=await call<{accepted:boolean}>('send',{project:pid,id,text})
@@ -106,7 +118,7 @@ export function useAgent(expanded:boolean){
  const refreshIcon=action('刷新连接','M4 10a8.25 8.25 0 0 1 13.9-3.8L20 8.5M20 4v4.5h-4.5M20 14a8.25 8.25 0 0 1-13.9 3.8L4 15.5M4 20v-4.5h4.5',()=>{setError('');refresh()})
  const tools=<div className="ag-tools">{openIcon}{refreshIcon}</div>
  const releaseIcon=action('全部解除绑定','M9.5 10.5l-4.2 4.2a3.54 3.54 0 0 0 5 5l3.2-3.2M14.5 13.5l4.2-4.2a3.54 3.54 0 0 0-5-5l-3.2 3.2M4 7h2.5V4M20 17h-2.5v3',()=>setUnlink(true),'disconnect')
- const view=<section className="ag">
+ const view=<section className={drawer||!data||permit?"ag":"agent-chat"}>
  {error&&<div className="ag-error">{error}<button onClick={()=>{setError('');refresh()}}>重试连接</button></div>}
  {!data?<div className="ag-center"><h3>连接 DeepSeek Harness</h3><p>使用本机桌面端的项目与历史会话。请确认连接插件已启用。</p>{tools}</div>
  :permit?<div className="ag-center"><h3>绑定「{permit.name}」</h3><p>{permit.path}</p><p>允许本机 Float 窗口查看这个项目的会话、发送和停止任务。Agent 可能按 Harness 设置执行命令和修改文件。重启 Harness 后需重新绑定。</p><button className="ag-gold" onClick={()=>run(async()=>{await call('enable',{project:permit.id});setPermit(undefined);search('');if(!permit.sessions.length){const d=await call<Data>('list');setData(d);if(!d.projects.find(p=>p.id===permit.id)?.sessions.length)choose(permit.id)}})}>确认绑定</button><button onClick={()=>setPermit(undefined)}>取消</button></div>
@@ -135,18 +147,34 @@ export function useAgent(expanded:boolean){
  })}
  </div></>
  :<>
- <div className="ag-row"><button disabled={busy} onClick={show}>{project?.name} ⌄</button><small title={project?.path}>{sid?row(sid)?.title||'项目对话':'新对话'}</small><button title="新对话" aria-label="项目内新对话" disabled={busy} onClick={()=>choose(pid)}>＋</button></div>
- <div className="ag-scroll" ref={scroll} onWheel={manual} onTouchMove={manual} onPointerDown={e=>{if(e.target===e.currentTarget)manual()}} onScroll={e=>{const n=e.currentTarget;sticky.current=n.scrollHeight-n.scrollTop-n.clientHeight<2;setBelow(!sticky.current)}}>
+ <div className="messages-wrap">
+ <div className="messages" ref={scroll} onWheel={manual} onTouchMove={manual} onPointerDown={e=>{if(e.target===e.currentTarget)manual()}} onScroll={e=>{const n=e.currentTarget;sticky.current=n.scrollHeight-n.scrollTop-n.clientHeight<2;setBelow(!sticky.current)}}>
  {hist?.more&&limit<500&&<button onClick={()=>{manual();setLimit(limit+50)}}>加载更早消息</button>}
- {!sid&&<div className="ag-center"><h3>{project?.name}</h3><p>发送第一条消息以开始项目对话</p></div>}
  {sid&&!hist&&<p>正在读取会话…</p>}
- {hist?.messages.map((m,i)=><div className={'ag-message '+m.role} key={i}>{m.role==='error'&&m.text.includes('no API key')?'Harness 未配置模型密钥，请在原端的模型设置中配置。':describe(m.text)}{m.images?.map((image,n)=><AgentPicture key={image.token+'-'+n} image={image} id={sid} project={pid}/>)}</div>)}
- {hist?.active&&<p>执行中，请在 Harness 查看工具与审批进度…</p>}
+ {hist?.messages.map((m,i)=>{
+   const error=m.role==='error'?(m.text.includes('no API key')?'Harness 未配置模型密钥，请在原端的模型设置中配置。':describe(m.text)):undefined
+   return <MessageItem key={i} agent message={{id:String(i),role:m.role==='user'?'user':'assistant',text:m.text,error}}>
+    {m.images?.length?m.images.map((image,n)=><AgentPicture key={image.token+'-'+n} image={image} id={sid} project={pid}/>):null}
+   </MessageItem>
+ })}
+ {hist?.active&&<p>{confirmStop?'再次点击停止按钮确认停止':'执行中，请在 Harness 查看工具与审批进度…'}</p>}
  </div>
- {below&&<button className="ag-end" aria-label="回到底部" onClick={()=>{pin.current=false;sticky.current=true;const el=scroll.current;if(el)el.scrollTop=el.scrollHeight}}>↓</button>}
- <div className="ag-compose"><Picker project={pid} id={sid} draft={draft} refs={refs} busy={busy} ensure={ensure} send={send} update={(v,r)=>{setDrafts(d=>({...d,[key]:v}));setTags(t=>({...t,[key]:r}))}}/>
- <div className="ag-row"><button onClick={launch}>打开 Harness ↗</button>
- {hist?.active?<button onClick={()=>confirmStop?run(async()=>{await call('cancel',{project:pid,id:sid});stop(false)}):stop(true)}>{confirmStop?'确认停止当前轮次':'停止'}</button>:<button className="ag-gold" disabled={busy||!text.trim()||!!sid&&!hist} onClick={send}>{busy?'处理中…':'发送'}</button>}</div></div></>}
+ {below&&<button className="to-bottom" aria-label="回到底部" onClick={()=>{pin.current=false;sticky.current=true;const el=scroll.current;if(el)el.scrollTop=el.scrollHeight}}><ChevronDownIcon/></button>}
+ </div>
+ <footer className="composer-area">
+ <ComposerFrame thinking={sending||!!hist?.active} replying={speaking}>
+ <Picker actions={<>
+   {hist?.active?
+    <button className="send-btn stop" aria-label={confirmStop?'确认停止当前轮次':'停止'} disabled={busy}
+     onClick={()=>confirmStop?run(async()=>{await call('cancel',{project:pid,id:sid});stop(false)}):stop(true)}>
+     <StopIcon/>
+    </button>:
+    <button className="send-btn" aria-label="发送" disabled={busy||!text.trim()||!!sid&&!hist} onClick={send}><UpIcon/></button>}
+  </>} label={project?.name||"Agent"} project={pid} id={sid} draft={draft} refs={refs} busy={busy} ensure={ensure} send={send} update={(v,r)=>{setDrafts(d=>({...d,[key]:v}));setTags(t=>({...t,[key]:r}))}} >
+  <button className="mode-pill icon-only" aria-label="打开 Harness" disabled={busy} onClick={launch}><ExternalIcon/></button>
+  </Picker>
+ </ComposerFrame>
+ </footer></>}
  </section>
  return {on,view,show,fresh(){
   if(busy)return
