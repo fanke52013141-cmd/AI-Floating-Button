@@ -723,12 +723,19 @@ button:disabled {
 }
 
 .answer-html blockquote {
-  margin: .8em 0;
-  padding: .55em .85em;
-  border-left: 3px solid #e4b357;
-  color: #665234;
-  background: #f9dfa548;
-  border-radius: 0 10px 10px 0;
+  margin: .85em 0;
+  padding: 0 0 0 .8em;
+  border-inline-start: 2px solid #e8cca0;
+  color: #61513d;
+  font-size: 14.5px;
+  line-height: 1.8;
+  text-wrap: pretty;
+}
+
+/* Soften single-emphasis quotes without changing bold text outside quotations. */
+.answer-html blockquote > :is(strong,b):only-child,
+.answer-html blockquote > p > :is(strong,b):only-child {
+  font-weight: 400;
 }
 
 .answer-html > :first-child, .answer-html blockquote > :first-child { margin-top: 0; }
