@@ -10,7 +10,7 @@
 .txt-layer header,.txt-layer section>div{display:flex;align-items:center;justify-content:space-between}
 .txt-layer header{font-size:17px}
 .txt-layer section>div{font-size:13px;color:#805c2b}
-.txt-layer main{overflow:auto;min-height:0;scrollbar-width:thin}
+.txt-layer main{display:grid;gap:9px;grid-auto-rows:max-content;overflow:auto;min-height:0;scrollbar-width:thin}
 .txt-layer label{display:flex;gap:10px;align-items:flex-start;padding:10px;border-radius:12px;cursor:pointer}
 .txt-layer label:has(:checked){background:#ffedbe}
 .txt-layer input{accent-color:#a56b0b;flex:none;margin-top:4px}

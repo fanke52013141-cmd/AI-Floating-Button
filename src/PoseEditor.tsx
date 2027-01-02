@@ -8,6 +8,18 @@ import {GoldOrb} from './GoldOrb'
 import {ResetIcon} from './ThemePicker'
 import './pose-editor.css'
 
+function NumericValue({title,value,min,max,change}:{title:string,value:number,min:number,max:number,change:(v:number)=>void}){
+ const [draft,setDraft]=useState<string>()
+ return <input type="number" aria-label={title+'数值'} value={draft??Math.round(value)} min={min} max={max} step={1}
+  onFocus={e=>e.currentTarget.select()}
+  onChange={e=>{
+   const raw=e.target.value
+   setDraft(raw)
+   if(raw!==''&&Number.isFinite(+raw))change(clamp(Math.round(+raw),min,max))
+  }}
+  onBlur={()=>setDraft(undefined)}
+  onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();e.currentTarget.blur()}}}/>
+}
 export function PoseEditor({initial,start,close,save,busy,note}:{
  initial:Pack,start:Slot,close:()=>void,save:(p:Pack)=>void,busy:boolean,note:string
 }){
@@ -50,7 +62,7 @@ export function PoseEditor({initial,start,close,save,busy,note}:{
   else update({[scene]:{...s,x:clamp(s.x+dx/96,-.45,.45),y:clamp(s.y+dy/96,-.35,.35)}})
  }
  function slider(title:string,value:number,min:number,max:number,unit:string,change:(n:number)=>void){
-  return <label>{title}<input aria-label={title} type="range" min={min} max={max} value={Math.round(value)} onChange={e=>change(+e.target.value)}/><output>{Math.round(value)}{unit}</output></label>
+  return <div className="pose-setting" key={title}>{title}<input aria-label={title} type="range" min={min} max={max} value={Math.round(value)} onChange={e=>change(+e.target.value)}/><span><NumericValue {...{title,value,min,max,change}}/>{unit}</span></div>
  }
  return <div className="ip-page ip-edit" role="dialog" aria-label="形象调整">
   <header><b>形象调整</b><button aria-label="取消调整" onClick={close}>×</button></header>
