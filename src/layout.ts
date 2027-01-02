@@ -23,7 +23,9 @@ export function pose(raw:any={}){
  head:point(raw?.head??{x:.5,y:.08}),mouth:point(raw?.mouth??{x:.5,y:.48}),nose:point(raw?.nose??{x:.5,y:.55})}
 }
 export type Pose=ReturnType<typeof pose>
-export type Layout=Record<Slot,Pose>
+export type Side='peek-left'|'peek-right'
+export const peekDefaults={size:100,inset:0}
+export type Layout=Record<Slot,Pose>&Partial<Record<Side,typeof peekDefaults>>
 export function normalize(raw:any,boxes:Pack['boxes']):Layout{
  const get=(k:Slot)=>{
   const box=boxes?.[k],v=pose(raw?.[k])
@@ -32,7 +34,8 @@ export function normalize(raw:any,boxes:Pack['boxes']):Layout{
   }
   return v
  }
- return {listen:get('listen'),think:get('think'),speak:get('speak'),sleep:get('sleep')}
+ const edge=(k:Side)=>({size:num(raw?.[k]?.size,100,60,110),inset:num(raw?.[k]?.inset,0,0,24)})
+ return {'peek-left':edge('peek-left'),'peek-right':edge('peek-right'),listen:get('listen'),think:get('think'),speak:get('speak'),sleep:get('sleep')}
 }
 // Anchors use the full source PNG. Offsets use the 96px stage.
 export function geometry(pack:Pack,k:Slot,scene:Scene){

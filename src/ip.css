@@ -9,8 +9,8 @@
 .ip-content{flex:1;min-height:0;overflow:auto;scrollbar-width:thin;padding:0 16px;display:flex;flex-direction:column;gap:12px}
 .ip-content>*{flex:none}
 .ip-head b{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
-.ip-poses{display:grid;grid-template-columns:repeat(4,1fr);background:#fff0d1;border-radius:16px;padding:10px 2px;text-align:center;font-size:12px}
-.ip-poses span{display:block;margin:auto auto 6px;width:85%;max-width:85px;aspect-ratio:1;background:center/200% 200% no-repeat url('/mascot-poses.png')}
+.ip-poses{display:grid;grid-template-columns:repeat(3,1fr);row-gap:9px;background:#fff0d1;border-radius:16px;padding:10px 2px;text-align:center;font-size:12px}
+.ip-poses span{display:block;margin:auto auto 6px;width:85%;max-width:65px;aspect-ratio:1;background:center/200% 200% no-repeat url('/mascot-poses.png')}
 .ip-page p,.ip-page small{margin:0;color:#806342;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}
 .ip-page input[type=text]{width:100%;padding:10px;border:1px solid #efcf92;border-radius:11px;background:#fff;color:inherit;font:inherit}
 .ip-page footer{display:grid;gap:6px;padding:10px 16px 16px}

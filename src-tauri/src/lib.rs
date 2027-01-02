@@ -1,3 +1,4 @@
+mod orb;
 mod agent;
 pub mod harness;
 mod bridge;
@@ -21,6 +22,8 @@ const ADAPTER_JS: &str = include_str!("adapter.js");
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 struct WindowPrefs {
+    #[serde(default)]
+    orb_edge: i8,
     x: Option<i32>,
     y: Option<i32>,
     first_run_done: bool,
@@ -271,21 +274,6 @@ fn current_work_rect(app: &AppHandle, win: &WebviewWindow) -> (i32, i32, i32, i3
     primary_work_rect(app)
 }
 
-fn dock_orb_position(
-    win: &WebviewWindow,
-    wa: (i32, i32, i32, i32),
-    orb_w: i32,
-    orb_h: i32,
-) -> (i32, i32) {
-    let scale = win.scale_factor().unwrap_or(1.0);
-    let margin = (18.0 * scale).round() as i32;
-    let (wx, wy, ww, wh) = wa;
-    (
-        (wx + ww - orb_w - margin).max(wx),
-        (wy + wh - orb_h - margin).max(wy),
-    )
-}
-
 fn emit_directory(app: &AppHandle) {
     let state = app.state::<AppState>();
     let infos = state.infos();
@@ -453,19 +441,7 @@ fn collapse_panel_by_id(app: &AppHandle, id: &str) -> Result<bool, String> {
         .get_webview_window(&panel.label)
         .ok_or_else(|| "主窗口不存在".to_string())?;
     if app.state::<AppState>().orb_owner().as_deref() == Some(id) {
-        let scale = win.scale_factor().unwrap_or(1.0);
-        let orb_w = (ORB_W * scale).round() as i32;
-        let orb_h = (ORB_H * scale).round() as i32;
-        let (nx, ny) = dock_orb_position(&win, current_work_rect(app, &win), orb_w, orb_h);
-        win.set_size(PhysicalSize::new(orb_w as u32, orb_h as u32))
-            .map_err(|e| e.to_string())?;
-        win.set_position(PhysicalPosition::new(nx, ny))
-            .map_err(|e| e.to_string())?;
-        let mut prefs = load_prefs(app);
-        prefs.x = Some(nx);
-        prefs.y = Some(ny);
-        prefs.first_run_done = true;
-        save_prefs(app, &prefs);
+        orb::restore(app,&win)?;
     } else {
         win.hide().map_err(|e| e.to_string())?;
     }
@@ -479,6 +455,7 @@ fn collapse_panel_by_id(app: &AppHandle, id: &str) -> Result<bool, String> {
 fn get_initial_state(app: AppHandle, window: WebviewWindow) -> Result<Value, String> {
     let panel = panel_for(&app, &window)?;
     Ok(json!({
+        "orbEdge": load_prefs(&app).orb_edge,
         "id": panel.id,
         "expanded": panel.expanded.load(Ordering::SeqCst),
         "page": panel.page.lock().unwrap().clone(),
@@ -704,18 +681,21 @@ fn show_orb_directory(app: AppHandle, window: WebviewWindow, rows: Option<usize>
         return Ok(());
     }
     let scale = window.scale_factor().unwrap_or(1.0);
-    let pos = window.outer_position().map_err(|e| e.to_string())?;
-    let size = window.outer_size().map_err(|e| e.to_string())?;
-    let right = pos.x + size.width as i32;
-    let bottom = pos.y + size.height as i32;
+    let (x,y,n)=orb::placement(&app,&window,&load_prefs(&app));
+    let wa=current_work_rect(&app,&window);
     let width = (DIRECTORY_W * scale).round() as i32;
     let logical_height = ORB_H + 64.0 + 46.0 * count as f64;
-    let height = (logical_height.min(ORB_H + 400.0) * scale).round() as i32;
+    let below=y-wa.1 < wa.1+wa.3-y-n;
+    let available=if below {wa.1+wa.3-y} else {y+n-wa.1};
+    let height = ((logical_height.min(ORB_H + 400.0) * scale).round() as i32).min(available.max(n));
+    let left=(x+n-width).max(wa.0);
+    let top=if below {y} else {y+n-height};
+    let _=app.emit_to(window.label(),"dsf-orb-menu-layout",json!({"below":below,"offset":(left+width-x-n) as f64/scale}));
     window
         .set_size(PhysicalSize::new(width as u32, height as u32))
         .map_err(|e| e.to_string())?;
     window
-        .set_position(PhysicalPosition::new(right - width, bottom - height))
+        .set_position(PhysicalPosition::new(left, top))
         .map_err(|e| e.to_string())?;
     let _ = app.emit_to(window.label(), "dsf-orb-directory", true);
     Ok(())
@@ -730,19 +710,9 @@ fn hide_orb_directory(app: AppHandle, window: WebviewWindow) -> Result<(), Strin
     if panel.expanded.load(Ordering::SeqCst) {
         return Ok(());
     }
-    let scale = window.scale_factor().unwrap_or(1.0);
-    let pos = window.outer_position().map_err(|e| e.to_string())?;
-    let size = window.outer_size().map_err(|e| e.to_string())?;
-    let right = pos.x + size.width as i32;
-    let bottom = pos.y + size.height as i32;
-    let width = (ORB_W * scale).round() as i32;
-    let height = (ORB_H * scale).round() as i32;
-    window
-        .set_size(PhysicalSize::new(width as u32, height as u32))
-        .map_err(|e| e.to_string())?;
-    window
-        .set_position(PhysicalPosition::new(right - width, bottom - height))
-        .map_err(|e| e.to_string())?;
+    let (x,y,n)=orb::placement(&app,&window,&load_prefs(&app));
+    window.set_size(PhysicalSize::new(n as u32,n as u32)).map_err(|e|e.to_string())?;
+    window.set_position(PhysicalPosition::new(x,y)).map_err(|e|e.to_string())?;
     let _ = app.emit_to(window.label(), "dsf-orb-directory", false);
     Ok(())
 }
@@ -1186,10 +1156,9 @@ fn setup_windows(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     }
     let mut prefs = load_prefs(app);
     let first_run = !prefs.first_run_done;
-    let scale = main.scale_factor().unwrap_or(1.0);
-    let orb_w = (ORB_W * scale).round() as i32;
-    let orb_h = (ORB_H * scale).round() as i32;
-    let (x, y) = dock_orb_position(&main, primary_work_rect(app), orb_w, orb_h);
+    let (x,y,orb_w)=orb::placement(app,&main,&prefs);
+    let orb_h=orb_w;
+    let scale=orb_w as f64/ORB_W;
     let _ = main.set_size(PhysicalSize::new(orb_w as u32, orb_h as u32));
     let _ = main.set_position(PhysicalPosition::new(x, y));
 
@@ -1259,6 +1228,7 @@ pub fn run() {
             create_panel,
             expand_all_panels,
             collapse_all_panels,
+            orb::drag_orb,
             show_orb_directory,
             hide_orb_directory,
             update_panel_title,

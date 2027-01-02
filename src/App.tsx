@@ -1,3 +1,5 @@
+import {Peek} from './Peek'
+import {usePack} from "./ipPack"
 import {Design} from "./Design"
 import {ComposerFrame,MessageItem,StreamingAnswer,AssistantRow,WhaleLogo,ExternalIcon,ChevronDownIcon,DeepThinkIcon,PaperclipIcon,UpIcon,StopIcon,FileIcon} from "./ChatUI"
 import {usePrompts,visibleText} from './Prompts'
@@ -63,6 +65,18 @@ export default function App() {
   const [expanded, setExpanded] = useState(false);
   const [panelId, setPanelId] = useState("main");
   const [directory, setDirectory] = useState<PanelInfo[]>([]);
+  const [edge,setEdge]=useState(0)
+  const [revealed,reveal]=useState(false)
+  const [moving,moveOrb]=useState(false)
+  const [menuPlace,placeMenu]=useState({below:false,offset:0})
+  const peek=!!edge&&!revealed&&!moving&&!expanded
+  const pack=usePack()
+  const returnTimer=useRef<number|null>(null)
+  function stayOut(){
+    if(returnTimer.current!==null)window.clearTimeout(returnTimer.current)
+    returnTimer.current=null
+  }
+  useEffect(()=>()=>stayOut(),[])
   const [directoryOpen, setDirectoryOpen] = useState(false);
   const [closing, setClosing] = useState(false);
   const [page, setPage] = useState<PageState>(EMPTY_PAGE);
@@ -127,7 +141,7 @@ export default function App() {
   const taRef = useRef<HTMLTextAreaElement | null>(null);
   const pickingFileRef = useRef(false);
   const blurGuardUntilRef = useRef(0);
-  const dragRef = useRef({ x: 0, y: 0, active: false, moved: false });
+  const dragRef = useRef({ x: 0, y: 0, grabX:0,grabY:0,active: false, moved: false });
   const directoryOpenRef = useRef(false);
   const directoryHideTimerRef = useRef<number | null>(null);
   const orbLayerRef = useRef<HTMLDivElement | null>(null);
@@ -158,6 +172,10 @@ export default function App() {
 
     const panelWindow = getCurrentWindow();
     const unlisteners: Promise<UnlistenFn>[] = [];
+    unlisteners.push(panelWindow.listen<number>("dsf-orb-edge",e=>{
+      stayOut();moveOrb(false);setEdge(e.payload);reveal(false)
+    }))
+    unlisteners.push(panelWindow.listen<{below:boolean,offset:number}>("dsf-orb-menu-layout",e=>placeMenu(e.payload)))
     unlisteners.push(
       panelWindow.listen<PanelInfo[]>("dsf-directory", (e) => {
         setDirectory(Array.isArray(e.payload) ? e.payload : []);
@@ -266,6 +284,7 @@ export default function App() {
         const next = !!e.payload;
         closingRef.current = false;
         setClosing(false);
+        stayOut();reveal(false);moveOrb(false);
         setExpanded(next);
         if (next) {
           blurGuardUntilRef.current = Date.now() + 650;
@@ -294,6 +313,7 @@ export default function App() {
       .then(() => invoke<InitialState>("get_initial_state"))
       .then((st) => {
         if (disposed) return;
+        setEdge(st.orbEdge||0);
         setPanelId(st.id);
         setExpanded(st.expanded);
         setPage(st.page);
@@ -490,6 +510,7 @@ export default function App() {
 
   function showOrbDirectory(e: React.PointerEvent<HTMLDivElement>) {
     trackDirectoryPointer(e);
+    if(peek||moving||dragRef.current.active)return;
     if (rowCount > 1 && !directoryOpenRef.current) {
       directoryOpenRef.current = true;
       invoke("show_orb_directory",{rows:rowCount}).catch((error) => {
@@ -503,6 +524,10 @@ export default function App() {
   function hideOrbDirectory(e: React.PointerEvent<HTMLDivElement>) {
     directoryPointerRef.current = { x: e.screenX, y: e.screenY };
     cancelOrbDirectoryHide();
+    if(edge&&revealed&&!moving){
+      stayOut()
+      returnTimer.current=window.setTimeout(()=>reveal(false),1200)
+    }
     if (!directoryOpenRef.current) return;
     const { x, y } = directoryPointerRef.current;
     directoryHideTimerRef.current = window.setTimeout(() => {
@@ -541,7 +566,9 @@ export default function App() {
   // ------------------------------------------------------------ orb drag / click
   function onOrbPointerDown(e: React.PointerEvent<HTMLDivElement>) {
     if (e.button !== 0) return;
-    dragRef.current = { x: e.clientX, y: e.clientY, active: true, moved: false };
+    stayOut();
+    const rect=e.currentTarget.getBoundingClientRect()
+    dragRef.current = { x:e.screenX,y:e.screenY,grabX:peek?60:e.clientX-rect.left+12,grabY:e.clientY-rect.top+12,active:true,moved:false };
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
@@ -556,11 +583,12 @@ export default function App() {
       d.active = false;
       return;
     }
-    if (Math.abs(e.clientX - d.x) + Math.abs(e.clientY - d.y) > 5) {
+    if (Math.abs(e.screenX - d.x) + Math.abs(e.screenY - d.y) > 5) {
       d.active = false;
       d.moved = true;
       blurGuardUntilRef.current = Date.now() + 2000;
-      getCurrentWindow().startDragging().catch(() => {});
+      moveOrb(true);cancelOrbDirectoryHide()
+      invoke("drag_orb",{grabX:d.grabX,grabY:d.grabY}).catch(()=>moveOrb(false))
     }
   }
 
@@ -569,6 +597,7 @@ export default function App() {
     if (!d.active) return;
     d.active = false;
     if (!d.moved && e.button === 0) {
+      if(peek){reveal(true);return}
       void handleExpand();
     }
   }
@@ -934,7 +963,8 @@ export default function App() {
       <div
       ref={orbLayerRef}
       className={`orb-layer${directoryOpen ? " has-directory" : ""}`}
-      onPointerEnter={trackDirectoryPointer}
+      style={directoryOpen&&menuPlace.below?{flexDirection:"column-reverse",justifyContent:"flex-end",paddingTop:12}:undefined}
+      onPointerEnter={e=>{stayOut();trackDirectoryPointer(e)}}
       onPointerMove={trackDirectoryPointer}
       onPointerLeave={hideOrbDirectory}
     >
@@ -959,7 +989,9 @@ export default function App() {
           </section>
         )}
         <div
-          className={liveIds.length?"orb working":"orb"}
+          className={'orb'+(working?' working':'')+(peek?(edge<0?' tucked left':' tucked right'):(edge&&!moving?' emerging':''))}
+          style={directoryOpen?{marginRight:menuPlace.offset}:undefined}
+          aria-label={peek?'展开悬浮球':'打开对话'}
           onPointerEnter={showOrbDirectory}
           onPointerDown={onOrbPointerDown}
           onPointerMove={onOrbPointerMove}
@@ -971,6 +1003,7 @@ export default function App() {
             void handleExpand();
           }}
         >
+          {peek&&<Peek pack={pack} side={edge<0?'peek-left':'peek-right'}/>}
           <WhaleLogo role={working?"working":finished?"done":"orb"} size={96} status={mascotStatus} />
           <GoldOrb ids={liveIds}/>
           {unread && <span className="orb-unread" />}
@@ -981,7 +1014,12 @@ export default function App() {
 
   return (
     <div className={`app${closing ? " closing" : ""}`}>
-      <div className="panel">
+      <div className="panel" onDoubleClick={e=>{
+        if(e.button===0 && (e.target as Element).closest('.composer-peek')){
+          e.preventDefault()
+          collapseAnimated()
+        }
+      }}>
         {["n","s","w","e","nw","ne","sw","se"].map(edge => (
           <div key={edge} className={`resize-edge edge-${edge}`} onPointerDown={event => {
             if (event.button !== 0) return;

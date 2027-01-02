@@ -1,5 +1,7 @@
 import {useEffect,useRef,useState,type PointerEvent} from 'react'
-import {slots,keys,type Pack,type Slot} from './ipPack'
+import {Peek} from './Peek'
+import {peekDefaults,type Side} from './layout'
+import {slots,peeks,keys,type Pack,type Slot} from './ipPack'
 import {pointKey,geometry,normalize,clamp,type Pose,type Scene} from './layout'
 import {Fitted} from './Mascot'
 import {GoldOrb} from './GoldOrb'
@@ -13,13 +15,18 @@ export function PoseEditor({initial,start,close,save,busy,note}:{
  const [slot,select]=useState(start)
  const [scene,switchTo]=useState<Scene>('chat')
  const [count,changeCount]=useState(3)
+ const [side,pick]=useState<Side>()
+ const peek=side?pack.layout?.[side]??peekDefaults:peekDefaults
+ function changePeek(diff:Partial<typeof peekDefaults>){
+  if(side)set({...pack,layout:{...pack.layout!,[side]:{...peek,...diff}}})
+ }
  const stage=useRef<HTMLDivElement>(null)
  useEffect(()=>{
-  const el=stage.current!
+  const el=stage.current;if(!el)return
   const block=(e:WheelEvent)=>e.preventDefault()
   el.addEventListener('wheel',block,{passive:false})
   return ()=>el.removeEventListener('wheel',block)
- },[])
+ },[side])
  const drag=useRef<{x:number,y:number,anchor:boolean,v:Pose}|undefined>(undefined)
  const chat=scene==='chat',key=pointKey(slot)
  const {image,anchor,v,left,top,w,h}=geometry(pack,slot,scene)
@@ -48,7 +55,12 @@ export function PoseEditor({initial,start,close,save,busy,note}:{
  return <div className="ip-page ip-edit" role="dialog" aria-label="形象调整">
   <header><b>形象调整</b><button aria-label="取消调整" onClick={close}>×</button></header>
   <div className="ip-content">
-   <div className="ip-tabs">{keys.map(k=><button key={k} aria-pressed={slot===k} onClick={()=>{select(k);if(k==='listen')switchTo('chat')}}>{slots[k]}</button>)}</div>
+   <div className="ip-tabs pose-tabs">{keys.map(k=><button key={k} aria-pressed={!side&&slot===k} onClick={()=>{pick(undefined);select(k);if(k==='listen')switchTo('chat')}}>{slots[k]}</button>)}{peeks.map((k,i)=><button key={k} aria-pressed={side===k} onClick={()=>pick(k)}>{i?'右侧偷看':'左侧偷看'}</button>)}</div>
+   {side?<><div className="ip-stage peek-demo"><div className={'orb tucked '+(side==='peek-left'?'left':'right')}><Peek pack={pack} side={side}/></div></div>
+   {slider('角色大小',peek.size,60,110,'%',size=>changePeek({size}))}
+   {slider('隐藏深度',peek.inset,0,24,'px',inset=>changePeek({inset}))}
+   {!pack.images[side]&&<small>当前角色包缺少这张图，预览使用内置形象。</small>}
+   </>:<>
    <div className="ip-tabs">
     <button aria-pressed={chat} onClick={()=>switchTo('chat')}>对话输入框</button>
     <button aria-pressed={!chat} onClick={()=>{switchTo('orb');if(slot==='listen')select('sleep')}}>桌面悬浮球</button>
@@ -71,9 +83,10 @@ export function PoseEditor({initial,start,close,save,busy,note}:{
     {slider('项目数量',count,1,3,'',changeCount)}
     {slider('泡泡间距',v.gap,0,18,'px',n=>update({gap:n}))}
    </>}
+   </>}
   </div>
   <footer>{note&&<small>{note}</small>}<div className="ip-row">
-   <button className="ip-reset" title="重置当前姿势" aria-label="重置当前姿势" onClick={()=>update(normalize(null,pack.boxes)[slot])}><ResetIcon/></button>
+   <button className="ip-reset" title="重置当前姿势" aria-label="重置当前姿势" onClick={()=>side?changePeek(peekDefaults):update(normalize(null,pack.boxes)[slot])}><ResetIcon/></button>
    <button disabled={busy} onClick={()=>save(pack)}>保存调整</button>
   </div></footer>
  </div>

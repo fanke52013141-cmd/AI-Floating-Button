@@ -5,21 +5,26 @@ import {useSyncExternalStore} from 'react'
 export const slots={listen:'倾听',think:'思考',speak:'回复',sleep:'打盹'}
 export type Slot=keyof typeof slots
 export const keys=Object.keys(slots) as Slot[]
-export type Pack={name:string,accent?:string,layout?:Layout,boxes?:Record<Slot,Bounds>,images:Partial<Record<Slot,string>>}
+export const peeks=['peek-left','peek-right'] as const
+type Asset=Slot|typeof peeks[number]
+export type Pack={name:string,accent?:string,layout?:Layout,boxes?:Record<Slot,Bounds>,images:Partial<Record<Asset,string>>}
 export const original:Pack={name:'默认形象',images:{}}
 export function brief(subject:string,accent:string){
- return `请制作同一个原创 IP 角色的四张独立透明背景 PNG，统一为奶油毛绒风格。请直接交付图片 ZIP。
+ return `请制作同一个原创 IP 角色的六张独立透明背景 PNG，统一为奶油毛绒风格。请直接交付图片 ZIP。
 硬性要求：背景必须是真透明（RGBA、带 Alpha 通道），角色以外像素的 Alpha 为 0，毛绒边缘自然半透明。禁止白底、纯色底、渐变背景、棋盘格假透明、地面、投影、文字和水印。
 角色设定：${subject.trim()||'戴蜂蜜色睡帽的小精灵'}。
-柔软短绒、圆润轮廓、奶油色系、柔和光照。四张保持同一角色的脸、比例、服装和颜色，分别绘制姿势，不能简单旋转或拉伸。四张同尺寸正方形，建议 640×640，主体居中，四周留约 10% 透明空间，不裁切。
+柔软短绒、圆润轮廓、奶油色系、柔和光照。六张保持同一角色的脸、比例、服装和颜色，分别绘制姿势，不能简单旋转或拉伸。前四张同尺寸正方形，建议 640×640，主体居中，四周留约 10% 透明空间，不裁切。
 listen.png  倾听：自然趴着，眼睛睁开，专注看向前方。
 think.png   思考：坐着抬眼，手托下巴。
 speak.png   回复：坐姿，开心地张嘴说话。
 sleep.png   打盹：闭眼侧卧，安静熟睡。
+peek-left.png  左侧偷看：从画布左边探头向右看，歪头抿嘴，两只小手扒住左边缘。
+peek-right.png  右侧偷看：从画布右边探头向左看，小圆嘴略惊讶，两只小手扒住右边缘。
+两张偷看图分别绘制，禁止镜像、裁切其他姿势。竖幅 3:4，仅露出头和小手，贴边一侧紧贴对应画布边界，另一侧轮廓完整。不要画墙、边框或竖线。
 只画角色。不要画问号、字母、泡泡、图标或界面元素。界面主题色为 ${accent}，可用于角色配饰，背景必须完全透明。
 生成后逐张检查实际图片，按新角色重写 layout.json。以完整 PNG 左上角为原点，向右为 x、向下为 y，分别除以原图宽高，范围 0–1，不能按去掉留白后的尺寸计算。标注打盹的鼻尖、回复的嘴中心和思考的头顶，不能照抄示例坐标。
-格式示例 {"listen":{},"sleep":{"nose":{"x":0.6,"y":0.52},"bubbleScale":1},"speak":{"mouth":{"x":0.5,"y":0.48}},"think":{"head":{"x":0.5,"y":0.1},"gap":6}}。各状态可选 chat、orb 对象，内含 scale（0.5–1.5，默认1）、x 和 y（占舞台宽高的偏移比例，默认0）。overlap 为输入框重叠像素，默认3。保留主题色和文件名。
-交付前逐张在深浅两种底色上检查边缘，确认四角透明且角色可见。每张宽高 32–1600 像素，单张不超过 5 MiB。ZIP 根目录只放以上四张同名 PNG、layout.json 和原样保留的 theme.json（内容为 {"accent":"${accent}"}），不要拼图。`
+格式示例 {"listen":{},"sleep":{"nose":{"x":0.6,"y":0.52},"bubbleScale":1},"speak":{"mouth":{"x":0.5,"y":0.48}},"think":{"head":{"x":0.5,"y":0.1},"gap":6}}。各状态可选 chat、orb 对象，内含 scale（0.5–1.5，默认1）、x 和 y（占舞台宽高的偏移比例，默认0）。overlap 为输入框重叠像素，默认3。保留主题色和文件名。peek-left 和 peek-right 分别保留 size（大小百分比，60–110，默认100）和 inset（向屏幕外隐藏的像素，0–24，默认0）。
+交付前逐张在深浅两种底色上检查边缘，确认非贴边侧四角或边角透明且角色可见。每张宽高 32–1600 像素，单张不超过 5 MiB。ZIP 根目录只放以上六张同名 PNG、layout.json 和原样保留的 theme.json（内容为 {"accent":"${accent}"}），不要拼图。`
 }
 export function guide(subject:string,accent:string){
  return 'DeepSeek Float · 奶油毛绒角色包\r\n\r\n在设置 → 形象设计中导入 ZIP，预览后应用。顶栏复用倾听，桌面空闲复用打盹，忙碌复用思考，完成复用回复。应用时同步导入 theme.json 中的主题色。\r\n\r\n复制给 Agent 的指令\r\n\r\n'+brief(subject,accent).replaceAll('\n','\r\n')
@@ -34,6 +39,11 @@ export async function sample(subject:string,accent:string,pack?:Pack){
  const files:Record<string,Uint8Array>={'theme.json':strToU8(JSON.stringify({accent})),'README.txt':strToU8('\uFEFF'+guide(subject,accent))}
  const config=pack?.layout??normalize({sleep:{nose:{x:.42,y:.73}},speak:{mouth:{x:.496,y:.625}},think:{head:{x:.5,y:.1}}},undefined)
  files['layout.json']=strToU8(JSON.stringify(config,null,2))
+ for(const k of peeks){
+  const response=await fetch(pack?.images[k]||'/'+k+'.png')
+  if(!response.ok)throw Error('读取贴边素材失败')
+  files[k+'.png']=new Uint8Array(await response.arrayBuffer())
+ }
  if(pack?.images.listen){
   for(const k of keys)files[k+'.png']=Uint8Array.from(atob(pack.images[k]!.split(',')[1]),c=>c.charCodeAt(0))
   return zipSync(files,{level:0})
@@ -62,7 +72,7 @@ export async function parsePack(file:File):Promise<Pack>{
   if(!name||e.name.startsWith('__MACOSX/')||name.startsWith('.'))return false
   if(name==="theme.json"&&e.originalSize>1024)throw Error("主题文件过大")
   if(name==='layout.json'&&e.originalSize>16384)throw Error('定位文件过大')
-  if(name!=='layout.json'&&name!=="theme.json"&&!keys.some(k=>k+'.png'===name))return false
+  if(name!=='layout.json'&&name!=="theme.json"&&![...keys,...peeks].some(k=>k+'.png'===name))return false
   if(seen.has(name))throw Error('文件名重复：'+name)
   seen.add(name)
   total+=e.originalSize
@@ -89,7 +99,7 @@ export async function parsePack(file:File):Promise<Pack>{
    }catch{throw Error('theme.json 主题色格式错误')}
    continue
   }
-  const key=name.slice(0,-4) as Slot
+  const key=name.slice(0,-4) as Asset
   if(bytes.length<33||![137,80,78,71,13,10,26,10].every((v,i)=>bytes[i]===v))throw Error('不是 PNG：'+name)
   const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.length)
   const w=view.getUint32(16),h=view.getUint32(20)
@@ -110,10 +120,11 @@ export async function parsePack(file:File):Promise<Pack>{
    if(pixels[n]===0)clear++
    if(pixels[n]>100)visible++
   }
-  if(clear<w*h*.02||[0,w-1,w*(h-1),w*h-1].some(n=>pixels[n*4+3]!==0))
-   throw Error(name+' 需要真实透明背景，四角必须透明')
+  const corners=key==='peek-left'?[w-1,w*h-1]:key==='peek-right'?[0,w*(h-1)]:[0,w-1,w*(h-1),w*h-1]
+  if(clear<w*h*.02||corners.some(n=>pixels[n*4+3]!==0))
+   throw Error(name+' 需要真实透明背景，非贴边的角必须透明')
   if(visible<w*h*.005)throw Error(name+' 没有可见的角色')
-  boxes[key]=bounds(pixels,w,h)
+  if(key!=="peek-left"&&key!=="peek-right")boxes[key]=bounds(pixels,w,h)
   images[key]=url
  }
  const missing=keys.filter(k=>!images[k])

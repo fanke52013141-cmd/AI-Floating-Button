@@ -55,3 +55,7 @@
 .fit-stage .fit-snot .whale-bubble{width:96px;height:91.25px;left:-47.1px;top:-58.93px;rotate:160deg}
 .fit-stage .question-mark{left:-6px;top:-8px}
 .fit-stage .float-type{left:-10px;top:-9px}
+
+.composer-peek .mascot-hit{position:absolute}
+.composer-peek .mascot-hit,.composer-peek .peek-whale{pointer-events:auto;cursor:pointer;user-select:none}
+.composer-peek .peek-whale *{pointer-events:none}

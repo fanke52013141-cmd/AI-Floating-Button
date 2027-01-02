@@ -77,10 +77,11 @@ export function Face({mood}:{mood:Mood}){
 }
 
 export function Fitted({pack,mood,scene}:{pack:Pack,mood:Mood,scene:Scene}){
- const {image,anchor,v}=geometry(pack,mood,scene)
+ const {image,anchor,v,left,top,w,h}=geometry(pack,mood,scene)
  const chat=scene==='chat'
  return <span className={'fit-stage mood-'+mood} aria-hidden="true">
   <img className="fit-body" style={image} src={pack.images[mood]} alt="" draggable={false}/>
+  {chat&&<span className="mascot-hit" style={{left,top,width:w,height:h}}/>}
   <span className="fit-origin" style={{left:anchor.x,top:anchor.y}}>
    {mood==='sleep'&&<span className="fit-snot" style={{transform:'scale('+v.bubbleScale+')'}}><img className="whale-bubble" alt="" src="/whale-bubble.png"/></span>}
    {chat&&mood==='think'&&<span className="question-stream">{Array.from({length:8},(_,i)=><span key={i} className="question-mark">?</span>)}</span>}

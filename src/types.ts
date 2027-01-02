@@ -34,6 +34,7 @@ export interface PanelInfo {
 }
 
 export interface InitialState {
+  orbEdge?: number;
   id: string;
   expanded: boolean;
   page: PageState;

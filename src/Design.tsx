@@ -3,7 +3,7 @@ import {PoseEditor} from './PoseEditor'
 import type {Slot} from './ipPack'
 import {useRef,useState} from 'react'
 import {invoke} from '@tauri-apps/api/core'
-import {applyPack,brief,original,parsePack,sample,slots,usePack,type Pack} from './ipPack'
+import {applyPack,brief,peeks,original,parsePack,sample,slots,usePack,type Pack} from './ipPack'
 import './ip.css'
 
 import {ThemePicker,ResetIcon,useTheme} from './ThemePicker'
@@ -50,7 +50,7 @@ export function Design({close}:{close:()=>void}){
    <div className="ip-poses">{(['listen','think','speak','sleep'] as const).map((key,i)=>{
     const img=shown.images[key]
     return <div key={key}><span style={img?{backgroundImage:'url('+img+')',backgroundSize:'contain'}:{backgroundPosition:(i%2)*100+'% '+Math.floor(i/2)*100+'%'}}/>{slots[key]}</div>
-   })}</div>
+   })}{peeks.map((k,i)=><div key={k} title={shown.images.listen&&!shown.images[k]?'使用内置偷看图':undefined}><span style={{backgroundImage:'url('+(shown.images[k]||'/'+k+'.png')+')',backgroundSize:'contain'}}/>{i?'右侧偷看':'左侧偷看'}</div>)}</div>
    {pending ? (pending.accent && <div className="ip-preview"><span style={{background:tint(pending.accent)}}/>主题色 {pending.accent}</div>) : <>
    <ThemePicker {...theme}/>
    <div className="ip-row"><b className="ip-label">角色设定 · 奶油毛绒</b></div>

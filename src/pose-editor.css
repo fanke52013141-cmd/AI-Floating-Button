@@ -16,3 +16,8 @@
 .ip-page .ip-head .ip-adjust{margin-left:auto}
 .ip-page .ip-head button{display:grid;place-items:center;width:32px;height:32px;padding:0}
 .ip-page .ip-head{gap:5px}
+
+.ip-edit .pose-tabs{display:grid;grid-template-columns:repeat(3,1fr)}
+.ip-edit .peek-demo .orb{position:absolute;top:50%;margin-top:-48px;transform:scale(1.8);transition:none}
+.ip-edit .peek-demo .left{left:0;transform-origin:left center}
+.ip-edit .peek-demo .right{right:0;transform-origin:right center}
