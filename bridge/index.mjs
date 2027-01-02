@@ -51,21 +51,32 @@ export function apply(ctx){
   }
   return 'data:'+(item.ref?.mediaType||item.mime)+';base64,'+Buffer.from(bytes).toString('base64')
  }
+ const grants=path.join(dir,'bridge','grants.json')
+ const grantKey=w=>JSON.stringify([w.id,w.path??reg.environments?.mainDirectory(w.defaultEnvironmentId)??''])
+ const remembered=new Set()
+ try{for(const k of JSON.parse(fs.readFileSync(grants,'utf8')))if(typeof k==='string')remembered.add(k)}catch{}
+ const persist=()=>{
+  fs.mkdirSync(path.dirname(grants),{recursive:true})
+  const tmp=grants+'.'+randomUUID()
+  fs.writeFileSync(tmp,JSON.stringify([...remembered]))
+  fs.renameSync(tmp,grants)
+ }
  const allowed=new Set()
+ const enabled=w=>allowed.has(w.id)||remembered.has(grantKey(w))
  const pending=new Set()
- const list=()=>reg.list().map(w=>({id:w.id,name:w.title,path:w.path??reg.environments?.mainDirectory(w.defaultEnvironmentId)??"",enabled:allowed.has(w.id),
-  sessions:allowed.has(w.id)?w.sessionIds.filter(id=>!reg.archivedSessionIds.includes(id)):[]}))
+ const list=()=>reg.list().map(w=>({id:w.id,name:w.title,path:w.path??reg.environments?.mainDirectory(w.defaultEnvironmentId)??"",enabled:enabled(w),
+  sessions:enabled(w)?w.sessionIds.filter(id=>!reg.archivedSessionIds.includes(id)):[]}))
  async function dispatch(q){
   if(q.nonce!==nonce)throw Error('请重新连接')
   if(q.op==='models'){
    const {groups}=await ctx.modelController.catalog()
    return groups.flatMap(g=>g.models.map(m=>({provider:g.id,model:m.id,label:m.name||m.id,source:g.name||g.id})))
   }
-  if(q.op==='unbind'){refs.clear();allowed.clear();return true}
+  if(q.op==='unbind'){refs.clear();allowed.clear();remembered.clear();persist();return true}
   if(q.op==='list'){
    const projects=list(),ids=new Set(projects.flatMap(p=>p.sessions))
    const rows=ids.size?(await call('session','list',{})).items:[]
-   return {agentSettings:true,projects,rows:rows.filter(r=>ids.has(r.sessionId)).map(r=>({sessionId:r.sessionId,title:r.title||r.metadata?.title||r.projections?.values?.title||'新对话',running:r.running,updated:r.updatedAt}))}
+   return {protocolVersion:2,pluginVersion:"0.3.0",capabilities:["models","projects","history","skills","images","send","cancel"],agentSettings:true,projects,rows:rows.filter(r=>ids.has(r.sessionId)).map(r=>({sessionId:r.sessionId,title:r.title||r.metadata?.title||r.projections?.values?.title||'新对话',running:r.running,updated:r.updatedAt}))}
   }
   if(q.op==='add'){
    if(!path.isAbsolute(q.path)||!fs.statSync(q.path).isDirectory())throw Error('请选择有效目录')
@@ -74,7 +85,9 @@ export function apply(ctx){
   }
   const w=list().find(w=>w.id===q.project)
   if(!w)throw Error('找不到该项目')
-  if(q.op==='enable'){allowed.add(w.id);return true}
+  if(q.op==='enable'){
+   if(q.remember&&w.path){remembered.add(grantKey(w));persist()}
+   allowed.add(w.id);return true}
   if(!w.enabled)throw Error('请先授权此项目')
   if(q.op==='create'){
    const r=await call('session','create',{workspaceId:w.id})
@@ -155,7 +168,7 @@ export function apply(ctx){
     }
    }
    const latest=list().find(x=>x.id===w.id)
-   if(!allowed.has(w.id)||!latest?.sessions.includes(id))throw Error('项目已解除绑定或会话已被移除、归档')
+   if(!latest?.enabled||!latest?.sessions.includes(id))throw Error('项目已解除绑定或会话已被移除、归档')
    return await call('session','prompt',{sessionId:id,requestId:randomUUID(),mode:'queue',content:[{type:'text',text:q.text}]})??true}
   finally{pending.delete(id)}
  }

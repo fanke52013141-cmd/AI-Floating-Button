@@ -1,4 +1,5 @@
 mod agent;
+pub mod harness;
 mod bridge;
 mod state;
 

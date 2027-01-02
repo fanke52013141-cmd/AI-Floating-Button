@@ -1,6 +1,5 @@
 use super::*;
 use std::{fs,io::{Read,Write},path::PathBuf};
-fn exe()->PathBuf {PathBuf::from(r"D:\Program Files (x86)\DeepSeek_harness\DeepSeek Harness.exe")}
 fn rpc(mut q:Value)->Result<Value,String>{
  let dir=PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("找不到本地目录")?).join("com.deepseek.float");
  let mut candidates=vec![];
@@ -27,7 +26,7 @@ fn rpc(mut q:Value)->Result<Value,String>{
    if proc.is_null(){continue}
    let ok=QueryFullProcessImageNameW(proc,0,buf.as_mut_ptr(),&mut size);
    CloseHandle(proc);
-   if ok==0||!String::from_utf16_lossy(&buf[..size as usize]).eq_ignore_ascii_case(&exe().to_string_lossy()){continue}
+   if ok==0||!String::from_utf16_lossy(&buf[..size as usize]).eq_ignore_ascii_case(&harness::exe()?.to_string_lossy()){continue}
   }
   candidates.push((f,info));
  }
@@ -40,36 +39,13 @@ fn rpc(mut q:Value)->Result<Value,String>{
  let mut res:Value=serde_json::from_slice(&raw).map_err(|_|"未收到完整回执，请核对原端记录")?;
  if res["ok"]==true {Ok(res["value"].take())}else{Err(res["error"].as_str().unwrap_or("Harness 请求失败").into())}
 }
-// Only an open Agent panel may start Harness. Background orb polling stays read-only.
-fn connect(app:&AppHandle, auto_start:bool)->Result<Value,String>{
- use std::os::windows::process::CommandExt;
- use std::sync::Mutex;
- use std::time::Instant;
- static START:Mutex<Option<Instant>>=Mutex::new(None);
- static STATUS:Mutex<&str>=Mutex::new("");
+fn connect(app:&AppHandle,repair:bool)->Result<Value,String>{
+ if let Err(message)=harness::prepare(app,None,repair){
+  log_line(app,&format!("agent: setup {}",message.split_whitespace().next().unwrap_or("failed")));
+  return Err(message)
+ }
  let result=rpc(json!({"op":"list"}));
- let status=match &result{
-  Ok(v) if v["agentSettings"]==true=>"ready",
-  Ok(_)=>"outdated-plugin",
-  Err(e) if e.starts_with("未连接")||e=="请先启动 Harness"=>"offline",
-  Err(_)=>"rpc-error",
- };
- if let Ok(mut last)=STATUS.lock(){
-  if *last!=status{log_line(app,&format!("agent connection: {status}"));*last=status;}
- }
- if status=="offline" && auto_start{
-  let mut last=START.lock().map_err(|_|"连接状态异常")?;
-  if last.is_none_or(|t|t.elapsed().as_secs()>=30){
-   let processes=std::process::Command::new("tasklist.exe")
-    .args(["/FI","IMAGENAME eq DeepSeek Harness.exe","/FO","CSV","/NH"])
-    .creation_flags(0x08000000).output().map_err(|e|e.to_string())?;
-   if processes.status.success() && !String::from_utf8_lossy(&processes.stdout).to_ascii_lowercase().contains("deepseek harness.exe"){
-    std::process::Command::new(exe()).spawn().map_err(|e|e.to_string())?;
-    log_line(app,"agent connection: launched Harness");
-    *last=Some(Instant::now());
-   }
-  }
- }
+ harness::status(app,&result)?;
  result
 }
 #[tauri::command]
@@ -77,11 +53,16 @@ pub async fn agent_call(app:AppHandle,window:WebviewWindow,mut q:Value)->Result<
  super::panel_for(&app,&window)?;
  if !matches!(window.url().map_err(|e|e.to_string())?.host_str(),Some("tauri.localhost"|"127.0.0.1")){return Err("请在 Float 中操作".into())}
  match q["op"].as_str(){
-  Some("connect")=>{
-   let auto=q["autoStart"]==true;
-   return tauri::async_runtime::spawn_blocking(move||connect(&app,auto)).await.map_err(|e|e.to_string())?
+  Some("connect"|"repair")=>{
+   let repair=q["op"]=="repair";
+   return tauri::async_runtime::spawn_blocking(move||connect(&app,repair)).await.map_err(|e|e.to_string())?
   }
-  Some("launch")=>{std::process::Command::new(exe()).spawn().map_err(|e|e.to_string())?;return Ok(Value::Null)}
+  Some("diagnostics")=>return harness::diagnostics(),
+  Some("pickHarness")=>{
+   let Some(p)=rfd::FileDialog::new().set_parent(&window).set_title("选择 DeepSeek Harness.exe").add_filter("应用程序",&["exe"]).pick_file() else{return Ok(Value::Null)};
+   return tauri::async_runtime::spawn_blocking(move||harness::prepare(&app,Some(&p),true).map(|_|Value::Null)).await.map_err(|e|e.to_string())?
+  }
+  Some("launch")=>{std::process::Command::new(harness::exe()?).spawn().map_err(|e|e.to_string())?;return Ok(Value::Null)}
   Some("add")=>{
    let Some(path)=rfd::FileDialog::new().set_parent(&window).set_title("选择或新建要加入 Harness 的项目文件夹").pick_folder() else{return Ok(Value::Null)};
    q=json!({"op":"add","path":path});

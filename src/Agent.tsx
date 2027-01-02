@@ -25,6 +25,8 @@ const call=<T,>(op:string,params:object={})=>invoke<T>('agent_call',{q:{op,...pa
 export function useAgent(expanded:boolean){
  const [on,setOn]=useState(false),[drawer,setDrawer]=useState(true)
  const [data,setData]=useState<Data>(),[pid,setPid]=useState(''),[sid,setSid]=useState('')
+ const [remember,setRemember]=useState(true)
+ const [details,showDetails]=useState<string>()
  const [connection,setConnection]=useState('')
  const [error,setError]=useState(''),[busy,setBusy]=useState(false),[filter,search]=useState('')
  const [permit,setPermit]=useState<Project>(),[hist,history]=useState<History>()
@@ -107,11 +109,14 @@ export function useAgent(expanded:boolean){
     if(/会话已被移除|找不到该项目|请先授权/.test(message)){
      setError(message);show();return
     }
+    if(/^AG00[159]|^AG012|多个 Harness 实例/.test(message)){
+     setConnection(message);return
+    }
     failures++
     setConnection(message.startsWith('未连接')?
      (failures<4?'正在连接 Harness…':'等待 Harness 连接，请确认 Float 插件已启用。正在自动重试…'):
      message+' · 正在自动重试')
-    t=window.setTimeout(tick,Math.min(12000,1000*2**Math.min(4,failures-1)))
+    t=window.setTimeout(tick,Math.min(15000,1000*2**Math.min(4,failures-1)))
    }
   }
   void tick()
@@ -168,14 +173,23 @@ export function useAgent(expanded:boolean){
    <svg aria-hidden="true" viewBox="0 0 24 24"><path d={shape}/></svg>
   </button>
  const openIcon=action('打开 Harness','M11 4H6.5A2.5 2.5 0 0 0 4 6.5v11A2.5 2.5 0 0 0 6.5 20h11a2.5 2.5 0 0 0 2.5-2.5V13M11 13l9-9m-5.5 0H20v5.5',launch)
- const refreshIcon=action('刷新连接','M4 10a8.25 8.25 0 0 1 13.9-3.8L20 8.5M20 4v4.5h-4.5M20 14a8.25 8.25 0 0 1-13.9 3.8L4 15.5M4 20v-4.5h4.5',()=>{setError('');refresh()})
+ const diagnose=()=>run(async()=>{
+  const v=await call<{float:string,harness:string,status:string,plugin:boolean,profile:boolean}>('diagnostics')
+  const status:Record<string,string>={ready:'已连接',offline:'等待连接',reload:'需重启 Harness',incompatible:'版本不兼容'}
+  showDetails(['Float  '+v.float,'Harness  '+(v.harness||'未识别'),'连接  '+(status[v.status]||'待检测'),'插件文件  '+(v.plugin?'已校验':'待修复'),'桌面配置  '+(v.profile?'已找到':'未找到')].join('\n'))
+ })
+ const maintain=(op:'repair'|'pickHarness')=>run(async()=>{
+  showDetails(undefined);setConnection('正在检查 Harness…')
+  try{await call(op);setConnection('')}catch(e){setConnection(String(e))}
+ })
+ const refreshIcon=<span style={{display:'inline-flex'}} onContextMenu={e=>{e.preventDefault();void diagnose()}}>{action('刷新连接','M4 10a8.25 8.25 0 0 1 13.9-3.8L20 8.5M20 4v4.5h-4.5M20 14a8.25 8.25 0 0 1-13.9 3.8L4 15.5M4 20v-4.5h4.5',()=>{setError('');refresh()})}</span>
  const tools=<div className="ag-tools">{openIcon}{action('设置模型',chip,settings)}{refreshIcon}</div>
  const releaseIcon=action('全部解除绑定','M9.5 10.5l-4.2 4.2a3.54 3.54 0 0 0 5 5l3.2-3.2M14.5 13.5l4.2-4.2a3.54 3.54 0 0 0-5-5l-3.2 3.2M4 7h2.5V4M20 17h-2.5v3',()=>setUnlink(true),'disconnect')
  const view=<section className={drawer||!data||permit?"ag":"agent-chat"}>
- {connection&&<div className="ag-error" role="status">{connection}<button onClick={()=>{setError('');refresh()}}>立即检查</button></div>}
+ {connection&&<div className="ag-error" role="status">{connection}<button onClick={()=>{setError('');refresh()}}>立即检查</button><button onClick={diagnose}>连接管理</button></div>}
  {!connection&&error&&<div className="ag-error">{error}<button aria-label="关闭提示" onClick={()=>setError('')}>×</button></div>}
- {!data?<div className="ag-center"><h3>连接 DeepSeek Harness</h3><p>使用本机桌面端的项目与历史会话。请确认连接插件已启用。</p>{tools}</div>
- :permit?<div className="ag-center"><h3>绑定「{permit.name}」</h3><p>{permit.path}</p><p>允许本机 Float 窗口查看这个项目的会话、发送和停止任务。发送时遵循 Harness 当前的权限和审批设置；需要审批时请在 Harness 中操作。重启 Harness 后需重新绑定。</p><button className="ag-gold" onClick={()=>run(async()=>{await call('enable',{project:permit.id});setPermit(undefined);search('');if(!permit.sessions.length){const d=await call<Data>('list');setData(d);if(!d.projects.find(p=>p.id===permit.id)?.sessions.length)choose(permit.id)}})}>确认绑定</button><button onClick={()=>setPermit(undefined)}>取消</button></div>
+ {!data?<div className="ag-center"><h3>正在连接 Agent</h3><p>自动检测安装位置和连接组件</p><button onClick={()=>maintain('pickHarness')}>选择 Harness 程序</button>{tools}</div>
+ :permit?<div className="ag-center"><h3>绑定「{permit.name}」</h3><p>{permit.path}</p><p>允许本机 Float 窗口查看这个项目的会话、发送和停止任务。发送时遵循 Harness 当前的权限和审批设置；需要审批时请在 Harness 中操作。</p><label><input type="checkbox" checked={remember} onChange={e=>setRemember(e.target.checked)}/> 在本机记住此项目的绑定</label><button className="ag-gold" onClick={()=>run(async()=>{await call('enable',{project:permit.id,remember});setPermit(undefined);search('');if(!permit.sessions.length){const d=await call<Data>('list');setData(d);if(!d.projects.find(p=>p.id===permit.id)?.sessions.length)choose(permit.id)}})}>确认绑定</button><button onClick={()=>setPermit(undefined)}>取消</button></div>
  :drawer?<>
  <div className="ag-row ag-heading"><b>项目与会话</b><div className="ag-tools" role="group" aria-label="项目操作">
  {action('新建项目','M3.5 6.5A2 2 0 0 1 5.5 4.5H10l2.5 2.5h6a2 2 0 0 1 2 2v8.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2ZM9 13h6m-3-3v6',()=>run(async()=>{
@@ -236,6 +250,15 @@ export function useAgent(expanded:boolean){
   </Picker>
  </ComposerFrame>
  </footer></>}
+ {details&&<div className="model-layer" onClick={()=>showDetails(undefined)} onKeyDown={e=>{if(e.key==='Escape'){e.stopPropagation();showDetails(undefined)}}}>
+  <div className="model-menu" role="dialog" aria-label="连接管理" onClick={e=>e.stopPropagation()}>
+   <div className="ag-row"><b>连接管理</b><button autoFocus aria-label="关闭" onClick={()=>showDetails(undefined)}>×</button></div>
+   <p style={{whiteSpace:'pre-wrap',lineHeight:1.8}}>{details}</p>
+   <button onClick={()=>maintain('repair')}>重新检测并修复</button>
+   <button onClick={()=>maintain('pickHarness')}>选择 Harness 程序</button>
+   <button onClick={()=>run(async()=>{await invoke('export_chat_txt',{text:details})})}>导出诊断摘要</button>
+  </div>
+ </div>}
  {models&&<div className="model-layer" onClick={()=>setModels(undefined)} onKeyDown={e=>{if(e.key==='Escape'){e.stopPropagation();setModels(undefined)}}}>
   <div className="model-menu" role="dialog" aria-label="设置模型" onClick={e=>e.stopPropagation()}>
    <div className="ag-row"><b>Agent 模型</b><button autoFocus aria-label="关闭" onClick={()=>setModels(undefined)}>×</button></div>
