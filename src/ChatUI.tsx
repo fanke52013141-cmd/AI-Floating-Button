@@ -1,5 +1,8 @@
+import {Fitted} from './Mascot'
+import {usePack} from "./ipPack"
 import {Mascot} from "./Mascot"
-import type {ReactNode} from "react"
+import {useEffect,useRef,type ReactNode} from "react"
+import {getCurrentWebview} from "@tauri-apps/api/webview"
 import type {ChatMessage} from "./types"
 import {invoke} from "@tauri-apps/api/core"
 import DOMPurify from "dompurify"
@@ -153,21 +156,27 @@ export function AssistantRow({ children, thinking=false }: { children: ReactNode
 }
 
 export function WhaleLogo({
-  size = 24,
+  size = 24, role="avatar",
   status,
 }: {
-  size?: number;
+  role?:"orb"|"avatar"|"working"|"done"; size?: number;
   status?: "online" | "offline" | "connecting";
 }) {
+  const pack=usePack()
+  const {images,name}=pack
+  if(role!=='avatar'&&pack.layout)return <span className="whale-logo fitted" style={{width:size,height:size}} role="img" aria-label={name}>
+    <Fitted pack={pack} scene="orb" mood={role==='orb'?'sleep':role==='working'?'think':'speak'}/>
+  </span>
+  const src=images[role==="orb"?"sleep":role==="working"||size===34?"think":role==="done"?"speak":"listen"]
   return (
     <span
       className={`whale-logo${status ? ` status-${status}` : ""}`}
       style={{ width: size, height: size }}
       role="img"
-      aria-label={status ? `鲸鱼娘，${status === "online" ? "已连接" : status === "offline" ? "未连接" : "连接中"}` : "鲸鱼娘"}
+      aria-label={src?name:status ? `鲸鱼娘，${status === "online" ? "已连接" : status === "offline" ? "未连接" : "连接中"}` : "鲸鱼娘"}
     >
-      <img className="whale-body" src="/whale-body.png" alt="" draggable={false} />
-      <img className="whale-bubble" src="/whale-bubble.png" alt="" draggable={false} />
+      <img className="whale-body" src={src||"/whale-body.png"} alt="" draggable={false} />
+      {(!src||role==='orb')&&<img className="whale-bubble" src={"/whale-bubble.png"} alt="" draggable={false} />}
     </span>
   );
 }
@@ -233,11 +242,48 @@ export function FileIcon() {
   );
 }
 
-export function ComposerFrame({children,thinking,replying}:{children:ReactNode,thinking:boolean,replying:boolean}){
+type FileTarget = {
+  project?: string
+  scope?: string
+  accept: (paths:string[])=>void
+  reject: (message:string)=>void
+}
+
+export function ComposerFrame({children,thinking,replying,files}:{
+  children:ReactNode,thinking:boolean,replying:boolean,files:FileTarget
+}){
+ const box=useRef<HTMLDivElement>(null)
+ const target=useRef(files)
+ target.current=files
+
+ useEffect(()=>{
+   let disposed=false
+   if(!('__TAURI_INTERNALS__' in window))return
+   const subscription=getCurrentWebview().onDragDropEvent(async ({payload})=>{
+     const el=box.current
+     if(disposed||!el)return
+     if(payload.type!=='drop')return
+     // Tauri reports physical webview pixels. Hit-test the unobscured composer in CSS pixels.
+     const {x,y}=payload.position
+     const hit=document.elementFromPoint(x/window.devicePixelRatio,y/window.devicePixelRatio)
+     const inside=!!hit&&el.contains(hit)
+     if(!inside)return
+     const {project,scope}=target.current
+     const active=()=>!disposed&&target.current.scope===scope&&target.current.project===project
+     try{
+       const paths=await invoke<string[]>('dropped_files',{paths:payload.paths,project:project??null})
+       if(!active())return
+       target.current.accept(paths)
+       el.querySelector('textarea')?.focus({preventScroll:true})
+     }catch(e){if(active())target.current.reject(String(e))}
+   })
+   void subscription.catch(()=>{if(!disposed)target.current.reject('无法启用文件拖放，请使用回形针按钮')})
+   return ()=>{disposed=true;void subscription.then(off=>off(),()=>{})}
+ },[])
  return (
           <div className="composer-wrap">
             <Mascot thinking={thinking} replying={replying}/>
-            <div className="composer">
+            <div className="composer" ref={box}>
               {children}
             </div>
           </div>

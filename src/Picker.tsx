@@ -97,12 +97,12 @@ export function Picker({actions,label,children,project,id,draft,busy,refs,ensure
  }}/>
  <div className="composer-bar">
   <div className="modes">
-   <button className="mode-pill icon-only" disabled={busy} aria-label="选择技能" onClick={()=>openTab('skills')}>
+   <button className="mode-pill icon-only" disabled={busy} aria-label="选择技能" aria-pressed={!!token&&tab==="skills"} onClick={()=>openTab('skills')}>
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8"><path d="M10 4Q10 12 2 12Q10 12 10 20Q10 12 18 12Q10 12 10 4ZM19 2v6m-3-3h6"/></svg>
    </button>
    {children}
   </div>
-  <div className="composer-right"><button className="icon-btn" disabled={busy} aria-label="引用项目文件" onClick={()=>openTab('files')}><PaperclipIcon/></button>{actions}</div>
+  <div className="composer-right"><button className="icon-btn" disabled={busy} aria-label="引用项目文件" aria-pressed={!!token&&tab==="files"} onClick={()=>openTab('files')}><PaperclipIcon/></button>{actions}</div>
  </div>
  </div>
 }

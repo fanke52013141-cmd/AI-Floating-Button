@@ -1,0 +1,18 @@
+.ip-page .theme-picker .palette-toggle{background:transparent;padding:0;display:grid;place-items:center;border-radius:50%}
+.theme-picker .palette-toggle:hover{transform:translateY(-1px)}
+.theme-picker button[aria-pressed],.cream-samples button{box-shadow:inset 0 2px 3px #ffffff90,inset 0 -2px 3px #7040120a,0 1px 2px #7543170c}
+.ip-page .theme-picker button[aria-pressed=true],.cream-samples button[aria-pressed=true]{outline:1.5px solid #967451;outline-offset:2px}
+.cream-box{position:absolute;z-index:10;right:14px;top:50%;transform:translateY(-50%);width:min(316px,calc(100% - 28px));max-height:94%;box-sizing:border-box;overflow:auto;display:grid;gap:17px;background:linear-gradient(140deg,#fffdf8,#fff6ea);border:1px solid #efdbbc;border-radius:22px;box-shadow:0 9px 32px #71401726,0 2px 6px #71401712;padding:16px 19px 18px;color:#6a4932}
+.cream-heading,.cream-box label,.cream-bottom{display:flex;align-items:center;gap:10px}
+.cream-heading button{margin-left:auto}
+.ip-page .cream-box .cream-heading button{font-size:20px;line-height:1;background:transparent;padding:4px 6px}
+.cream-samples{display:flex;justify-content:space-between;padding:2px}
+.ip-page .cream-samples button{border-radius:50%;width:8%;aspect-ratio:1;padding:0;border:1px solid #61321010}
+.cream-box label{font-size:13px;color:#805f43;gap:16px}
+.cream-box input[type=range]{appearance:none;flex:1;min-width:0;border:none;box-shadow:inset 0 1px 3px #773e171c;height:12px;border-radius:12px;cursor:pointer}
+.cream-box input::-webkit-slider-thumb{appearance:none;width:18px;height:18px;background:#fffdf7;border:1px solid #c4a583;border-radius:50%;box-shadow:0 2px 4px #60310926}
+.cream-bottom{padding-top:14px;border-top:1px solid #efdfca}
+.cream-bottom span{height:32px;width:32px;border-radius:12px;box-shadow:inset 0 2px 4px #7233000d}
+.cream-bottom input{width:85px;min-width:0;border-radius:11px;border:1px solid #e9d7bf;padding:8px;color:inherit;font:14px monospace;text-align:center;background:#fffdfb}
+.cream-bottom input[aria-invalid=true]{border-color:#b66555}
+.ip-page .cream-bottom button{flex:1;padding:9px;font-weight:600;border-radius:12px}

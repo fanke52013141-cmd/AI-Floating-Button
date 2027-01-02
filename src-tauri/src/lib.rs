@@ -15,6 +15,7 @@ const ORB_W: f64 = 112.0;
 const ORB_H: f64 = 112.0;
 const DIRECTORY_W: f64 = 252.0;
 const PANEL_W: f64 = 404.0;
+const READING_W: f64 = 620.0;
 const PANEL_H: f64 = 792.0;
 const ADAPTER_JS: &str = include_str!("adapter.js");
 
@@ -24,6 +25,9 @@ struct WindowPrefs {
     y: Option<i32>,
     first_run_done: bool,
     panel_height: Option<f64>,
+    panel_width: Option<f64>,
+    #[serde(default)]
+    full_height: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -57,44 +61,157 @@ fn save_prefs(app: &AppHandle, prefs: &WindowPrefs) {
     }
 }
 
-fn preferred_height(app: &AppHandle, scale: f64) -> i32 {
-    (load_prefs(app).panel_height.unwrap_or(PANEL_H).max(360.0) * scale).round() as i32
+fn preferred_height(app: &AppHandle, scale: f64, available: i32) -> i32 {
+    let prefs = load_prefs(app);
+    if prefs.full_height { return available; }
+    ((prefs.panel_height.unwrap_or(PANEL_H).max(360.0) * scale).round() as i32).min(available)
+}
+
+fn reading_size(scale: f64, w: i32, h: i32) -> (i32, i32) {
+    (((READING_W * scale).round() as i32).min(w), h)
+}
+
+#[test]
+fn reading_fits_work_area() {
+    assert_eq!(reading_size(1.5, 2560, 1368), (930, 1368));
+    assert_eq!(reading_size(1.0, 540, 900), (540, 900));
+}
+
+fn preferred_width(app: &AppHandle, scale: f64) -> i32 {
+    (load_prefs(app).panel_width.unwrap_or(PANEL_W).max(320.0) * scale).round() as i32
+}
+
+fn resize_axis(
+    pos: i32,
+    size: i32,
+    delta: i32,
+    from_start: bool,
+    min: i32,
+    start: i32,
+    span: i32,
+) -> (i32, i32) {
+    let limit = if from_start {
+        pos + size - start
+    } else {
+        start + span - pos
+    };
+    let next =
+        (size + if from_start { -delta } else { delta }).clamp(min.min(size), limit.max(size));
+    (if from_start { pos + size - next } else { pos }, next)
+}
+
+#[test]
+fn anchored_edges() {
+    assert_eq!(resize_axis(100, 404, -60, true, 320, 0, 900), (40, 464));
+    assert_eq!(resize_axis(100, 404, 800, false, 320, 0, 900), (100, 800));
+    assert_eq!(
+        resize_axis(-800, 404, 200, true, 320, -1000, 1000),
+        (-716, 320)
+    );
 }
 
 #[tauri::command]
-fn resize_panel_height(app: AppHandle, window: WebviewWindow, top: bool) -> Result<(), String> {
+fn resize_panel(app: AppHandle, window: WebviewWindow, edge: String) -> Result<(), String> {
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
     use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER};
     let panel = panel_for(&app, &window)?;
     let scale = window.scale_factor().map_err(|e| e.to_string())?;
     let pos = window.outer_position().map_err(|e| e.to_string())?;
     let size = window.outer_size().map_err(|e| e.to_string())?;
-    let start = window.cursor_position().map_err(|e| e.to_string())?.y as i32;
-    let (_, y, _, h) = current_work_rect(&app, &window);
-    // Move and resize together so the opposite edge stays fixed.
+    let (x, y, w, h) = current_work_rect(&app, &window);
+    let (iw, ih) = (size.width as i32, size.height as i32);
+    let reading = edge == "reading";
+    if reading || edge == "reset" {
+        let (width, height) = if reading {
+            reading_size(scale, w, h)
+        } else {
+            (((PANEL_W * scale).round() as i32).min(w), ((PANEL_H * scale).round() as i32).min(h))
+        };
+        let hwnd = window.hwnd().map_err(|e| e.to_string())?;
+        unsafe {
+            SetWindowPos(
+                hwnd,
+                None,
+                (pos.x + (iw - width) / 2).clamp(x, x + w - width),
+                pos.y.clamp(y, y + h - height),
+                width,
+                height,
+                SWP_NOACTIVATE | SWP_NOZORDER,
+            )
+        }
+        .map_err(|e| e.to_string())?;
+        let mut prefs = load_prefs(&app);
+        prefs.full_height = reading;
+        prefs.panel_width = reading.then_some(READING_W);
+        prefs.panel_height = None;
+        save_prefs(&app, &prefs);
+        return Ok(());
+    }
+    let start = window.cursor_position().map_err(|e| e.to_string())?;
+    let horizontal = edge.contains('w') || edge.contains('e');
+    let vertical = edge.contains('n') || edge.contains('s');
     std::thread::spawn(move || {
-        let initial = size.height as i32;
-        let bottom = pos.y + initial;
-        let limit = if top { bottom - y } else { y + h - pos.y };
-        let minimum = (360.0 * scale).round() as i32;
-        let mut last = initial;
+        let mut last = (iw, ih);
         while panel.expanded.load(Ordering::SeqCst) {
             let held = unsafe { GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0 };
-            let Ok(cursor) = window.cursor_position() else { return };
-            let dy = cursor.y as i32 - start;
-            let height = (initial + if top { -dy } else { dy })
-                .clamp(minimum.min(initial), limit.max(initial));
-            if last != height {
+            let Ok(cursor) = window.cursor_position() else {
+                return;
+            };
+            let (nx, width) = resize_axis(
+                pos.x,
+                iw,
+                if horizontal {
+                    (cursor.x - start.x) as i32
+                } else {
+                    0
+                },
+                edge.contains('w'),
+                (320.0 * scale).round() as i32,
+                x,
+                w,
+            );
+            let (ny, height) = resize_axis(
+                pos.y,
+                ih,
+                if vertical {
+                    (cursor.y - start.y) as i32
+                } else {
+                    0
+                },
+                edge.contains('n'),
+                (360.0 * scale).round() as i32,
+                y,
+                h,
+            );
+            if last != (width, height) {
                 let Ok(hwnd) = window.hwnd() else { return };
-                let next_y = if top { bottom - height } else { pos.y };
-                if unsafe { SetWindowPos(hwnd, None, pos.x, next_y, size.width as i32,
-                    height, SWP_NOACTIVATE | SWP_NOZORDER) }.is_err() { return }
-                last = height;
+                if unsafe {
+                    SetWindowPos(
+                        hwnd,
+                        None,
+                        nx,
+                        ny,
+                        width,
+                        height,
+                        SWP_NOACTIVATE | SWP_NOZORDER,
+                    )
+                }
+                .is_err()
+                {
+                    return;
+                }
+                last = (width, height);
             }
             if !held {
-                if initial != last {
+                if last != (iw, ih) {
                     let mut prefs = load_prefs(&app);
-                    prefs.panel_height = Some(last as f64 / scale);
+                    if width != iw {
+                        prefs.panel_width = Some(width as f64 / scale);
+                    }
+                    if height != ih {
+                        prefs.full_height = false;
+                        prefs.panel_height = Some(height as f64 / scale);
+                    }
                     save_prefs(&app, &prefs);
                 }
                 break;
@@ -289,9 +406,9 @@ fn expand_panel_by_id(app: &AppHandle, id: &str) -> Result<bool, String> {
     }
 
     let scale = win.scale_factor().unwrap_or(1.0);
-    let new_w = (PANEL_W * scale).round() as i32;
     let wa = current_work_rect(app, &win);
-    let new_h = preferred_height(app, scale).min(wa.3);
+    let new_w = preferred_width(app,scale).min(wa.2);
+    let new_h = preferred_height(app, scale, wa.3);
     let pos = win.outer_position().unwrap_or_default();
     let size = win.outer_size().unwrap_or_default();
     let margin = (18.0 * scale).round() as i32;
@@ -467,11 +584,11 @@ fn create_panel_inner(app: AppHandle, window: WebviewWindow) -> Result<String, S
     // Position the hidden window on the source monitor before its first paint.
     let (wx, wy, ww, wh) = current_work_rect(&app, &window);
     let pos = window.outer_position().map_err(|e| e.to_string())?;
-    let size = window.outer_size().map_err(|e| e.to_string())?;
-    let gap = (8.0 * window.scale_factor().unwrap_or(1.0)).round() as i32;
-    let height = preferred_height(&app, window.scale_factor().unwrap_or(1.0)).min(wh);
-    let width = size.width as i32;
-    let size = PhysicalSize::new(size.width, height as u32);
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let gap = (8.0 * scale).round() as i32;
+    let height = preferred_height(&app, scale, wh);
+    let width = preferred_width(&app, scale).min(ww);
+    let size = PhysicalSize::new(width as u32, height as u32);
     let occupied: Vec<_> = app.state::<AppState>().infos().into_iter()
         .filter(|p| p.expanded && p.id != id)
         .filter_map(|p| app.get_webview_window(&p.id))
@@ -515,10 +632,10 @@ fn expand_all_panels(app: AppHandle, window: WebviewWindow) -> Result<(), String
     let cols = n.min(((ww - margin * 2 + gap) / (min_cell + gap)).max(1));
     let rows = (n + cols - 1) / cols;
     let pw = ((ww - margin * 2 - gap * (cols - 1)) / cols)
-        .min((PANEL_W * scale).round() as i32)
+        .min(preferred_width(&app,scale))
         .max(240);
     let ph = ((wh - margin * 2 - gap * (rows - 1)) / rows)
-        .min(preferred_height(&app, scale))
+        .min(preferred_height(&app, scale, wh))
         .max(360);
 
     for (index, info) in infos.iter().enumerate() {
@@ -857,6 +974,21 @@ fn probe_page(app: AppHandle, window: WebviewWindow) -> Result<String, String> {
 }
 
 #[tauri::command]
+async fn save_ip_sample(window: WebviewWindow, request: tauri::ipc::Request<'_>) -> Result<bool,String> {
+    panel_for(window.app_handle(), &window)?;
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else { return Err("示例数据无效".into()) };
+    if bytes.len()>32*1024*1024 || !bytes.starts_with(b"PK\x03\x04") {return Err("示例包格式无效".into())}
+    let Some(file) = rfd::AsyncFileDialog::new().set_parent(&window)
+        .set_title("保存形象包").add_filter("ZIP", &["zip"])
+        .set_file_name("Float-IP.zip").save_file().await else {return Ok(false)};
+    if !file.path().extension().is_some_and(|ext|ext.eq_ignore_ascii_case("zip")) {
+        return Err("请使用 .zip 文件名".into());
+    }
+    file.write(bytes).await.map_err(|e|e.to_string())?;
+    Ok(true)
+}
+
+#[tauri::command]
 async fn export_chat_txt(window: WebviewWindow, text: String) -> Result<bool, String> {
     panel_for(window.app_handle(), &window)?;
     if text.trim().is_empty() { return Err("请选择消息".into()); }
@@ -874,16 +1006,102 @@ async fn export_chat_txt(window: WebviewWindow, text: String) -> Result<bool, St
     Ok(true)
 }
 
+const DOCUMENT_TYPES: &[&str] = &[
+    "pdf", "doc", "docx", "ppt", "pptx", "txt", "md", "csv", "xlsx", "xls", "png", "jpg", "jpeg",
+    "webp",
+];
+
+#[tauri::command]
+async fn dropped_files(
+    window: WebviewWindow,
+    paths: Vec<String>,
+    project: Option<String>,
+) -> Result<Vec<String>, String> {
+    panel_for(window.app_handle(), &window)?;
+    tauri::async_runtime::spawn_blocking(move || validate_drop(paths, project))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn validate_drop(paths: Vec<String>, project: Option<String>) -> Result<Vec<String>, String> {
+    use std::path::Path;
+    if paths.is_empty() || paths.len() > 50 {
+        return Err("请拖入 1 至 50 个文件".into());
+    }
+    if project.is_none() && paths.len() != 1 {
+        return Err("普通对话一次只能添加一个附件".into());
+    }
+    let root = project
+        .map(|p| std::fs::canonicalize(p).map_err(|_| "无法读取项目目录"))
+        .transpose()?;
+    paths
+        .into_iter()
+        .map(|file| {
+            let p = Path::new(&file);
+            if !p.is_absolute() || !p.is_file() {
+                return Err("请拖入可读取的文件，不支持文件夹".into());
+            }
+            if let Some(root) = &root {
+                let real = p.canonicalize().map_err(|_| "无法读取文件")?;
+                let rel = real.strip_prefix(root).map_err(|_| {
+                    format!(
+                        "{} 不在当前项目内，请先移入项目",
+                        p.file_name().unwrap_or_default().to_string_lossy()
+                    )
+                })?;
+                return Ok(rel.to_string_lossy().replace('\\', "/"));
+            }
+            let ext = p.extension().and_then(|x| x.to_str()).unwrap_or_default();
+            if !DOCUMENT_TYPES.iter().any(|t| ext.eq_ignore_ascii_case(t)) {
+                return Err("格式不支持，请拖入 PDF、Office 文档、TXT、MD、CSV 或常用图片".into());
+            }
+            Ok(file)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+#[test]
+fn validate_composer_files() {
+    let dir = std::env::current_dir().unwrap();
+    let src = dir.join("src");
+    let root = Some(src.to_string_lossy().to_string());
+    let file = src.join("lib.rs").to_string_lossy().to_string();
+    assert!(validate_drop(vec![file.clone()], None).is_err());
+    assert!(validate_drop(vec![src.to_string_lossy().to_string()], root.clone()).is_err());
+    assert!(validate_drop(
+        vec![dir.join("Cargo.toml").to_string_lossy().to_string()],
+        root.clone()
+    )
+    .is_err());
+    assert_eq!(
+        validate_drop(
+            vec![
+                file.clone(),
+                src.join("main.rs").to_string_lossy().to_string()
+            ],
+            root
+        )
+        .unwrap(),
+        ["lib.rs", "main.rs"]
+    );
+    let pdf = std::env::temp_dir().join(format!("浮窗测试-{}.PDF", std::process::id()));
+    std::fs::File::create_new(&pdf).unwrap();
+    let name = pdf.to_string_lossy().to_string();
+    let single = validate_drop(vec![name.clone()], None);
+    let multi = validate_drop(vec![name.clone(), name.clone()], None);
+    std::fs::remove_file(pdf).unwrap();
+    assert_eq!(single.unwrap(), [name]);
+    assert!(multi.is_err());
+}
+
 #[tauri::command]
 fn pick_file(window: WebviewWindow) -> Result<Option<String>, String> {
     let dialog = rfd::FileDialog::new()
         .set_title("选择要发送给 DeepSeek 的文档")
         .add_filter(
             "支持的文档",
-            &[
-                "pdf", "doc", "docx", "ppt", "pptx", "txt", "md", "csv", "xlsx", "xls", "png", "jpg",
-                "jpeg", "webp",
-            ],
+            DOCUMENT_TYPES,
         )
         .set_parent(&window);
     Ok(dialog.pick_file().map(|p| p.to_string_lossy().to_string()))
@@ -1036,7 +1254,7 @@ pub fn run() {
             get_initial_state,
             expand_window,
             collapse_window,
-            resize_panel_height,
+            resize_panel,
             open_panel,
             create_panel,
             expand_all_panels,
@@ -1053,7 +1271,9 @@ pub fn run() {
             list_conversations,
             open_conversation,
             probe_page,
+            save_ip_sample,
             export_chat_txt,
+            dropped_files,
             pick_file,
             open_external,
             close_panel

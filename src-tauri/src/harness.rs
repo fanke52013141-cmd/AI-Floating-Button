@@ -294,20 +294,44 @@ pub fn prepare(app: &AppHandle, pick: Option<&Path>, repair: bool) -> R<()> {
     s.checked = Some(Instant::now());
     Ok(())
 }
+// An already running Harness can keep the previous plugin until its next normal restart.
+fn connection_state(result: &R<Value>, pending: bool) -> &'static str {
+    match result {
+        Ok(v) if v["protocolVersion"].as_u64().unwrap_or(0) > 2 => "incompatible",
+        Ok(v) if v["agentSettings"] == true && v["projects"].is_array() && v["rows"].is_array() => {
+            match v.get("protocolVersion") {
+                Some(protocol) if protocol == 2 => "ready",
+                None => "legacy",
+                _ => "incompatible",
+            }
+        }
+        Ok(_) => "reload",
+        Err(e) if pending && e.starts_with("未连接") => "reload",
+        Err(_) => "offline",
+    }
+}
+
+#[test]
+fn bridge_compatibility() {
+    let mut v = json!({"agentSettings":true,"projects":[],"rows":[]});
+    assert_eq!(connection_state(&Ok(v.clone()), true), "legacy");
+    v["protocolVersion"] = json!(2);
+    v["pluginVersion"] = json!("0.3.1");
+    assert_eq!(connection_state(&Ok(v.clone()), false), "ready");
+    v["protocolVersion"] = json!(3);
+    assert_eq!(connection_state(&Ok(v), true), "incompatible");
+    assert_eq!(connection_state(&Ok(json!({})), false), "reload");
+    assert_eq!(connection_state(&Err("RPC error".into()), true), "offline");
+}
+
 pub fn status(app: &AppHandle, result: &R<Value>) -> R<()> {
     let mut s = STATE.lock().map_err(|_| "AG007 连接状态异常")?;
-    let state = match result {
-        Ok(v) if v["protocolVersion"] == 2 && v["pluginVersion"] == VERSION => "ready",
-        Ok(v) if v["protocolVersion"].as_u64().unwrap_or(0) > 2 => "incompatible",
-        Ok(_) => "reload",
-        Err(_) if s.pending => "reload",
-        Err(_) => "offline",
-    };
+    let state = connection_state(result, s.pending);
     if s.status != state {
         log_line(app, &format!("agent: {state}"));
         s.status = state;
     }
-    if state == "ready" {
+    if matches!(state, "ready" | "legacy") {
         s.pending = false;
         return Ok(());
     }

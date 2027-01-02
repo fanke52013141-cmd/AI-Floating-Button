@@ -1,3 +1,5 @@
+import {usePack,type Pack} from './ipPack'
+import {geometry,clamp} from './layout'
 import {useEffect,useRef,useState} from "react"
 import {invoke} from "@tauri-apps/api/core"
 type Job={id:string,name:string,sid:string,status:string}
@@ -38,15 +40,19 @@ export function useProjects(watch:boolean){
  const jobsRef=useRef<Job[]>([])
  return jobs
 }
-export function GoldOrb({ids}:{ids:string[]}){
+export function GoldOrb({ids,preview}:{ids:string[],preview?:Pack}){
+ const active=usePack(),pack=preview??active
+ const g=pack.layout?geometry(pack,'think','orb'):null
+ // Keep the overlay mounted through completion so departing bubbles can burst.
+ const offset=g?clamp(g.top-g.v.gap-33,-6,55):0
  const canvas=useRef<HTMLCanvasElement>(null)
  const fx=useRef<{set:(items:Entry[])=>void,stop:()=>void}|null>(null)
  useEffect(()=>{
-  fx.current=(window as any).mountGoldOrb(canvas.current,'/gold-bubble.png')
+  fx.current=(window as any).mountGoldOrb(canvas.current,"/gold-bubble.png")
   return()=>fx.current?.stop()
  },[])
  useEffect(()=>{
   fx.current?.set(ids.map(id=>({id})))
  },[ids.join('|')])
- return <canvas ref={canvas} aria-hidden="true" style={{position:'absolute',width:112,height:112,bottom:-4,right:-4,pointerEvents:'none'}}/>
+ return <canvas ref={canvas} aria-hidden="true" style={{position:'absolute',width:112,height:112,bottom:-4-offset,right:g?clamp(44-g.anchor.x,-8,4):-4,pointerEvents:'none'}}/>
 }

@@ -45,3 +45,13 @@
  .mood-sleep .whale-bubble{transform:scale(3.2)}
  .question-mark:nth-child(-n+3){opacity:1;transform:translate(var(--x),-30px) rotate(var(--tilt))}
 }
+
+.panel .composer-peek.fitted{bottom:100%;width:96px;height:96px;right:12px;transform:none}
+.orb.working .whale-logo.fitted{transform:none}
+.fit-stage{display:block;position:absolute;inset:0;pointer-events:none}
+.fit-body{position:absolute;max-width:none;filter:drop-shadow(0 3px 5px #75452022)}
+.fit-origin{position:absolute;width:0;height:0}
+.fit-snot{position:absolute;transform-origin:0 0}
+.fit-stage .fit-snot .whale-bubble{width:96px;height:91.25px;left:-47.1px;top:-58.93px;rotate:160deg}
+.fit-stage .question-mark{left:-6px;top:-8px}
+.fit-stage .float-type{left:-10px;top:-9px}

@@ -15,7 +15,7 @@ function savedModel():Model|null{
  }catch{}
  return null
 }
-type Data={agentSettings?:boolean,projects:Project[],rows:{sessionId:string,title:string,running:boolean}[]}
+type Data={protocolVersion?:number,agentSettings?:boolean,projects:Project[],rows:{sessionId:string,title:string,running:boolean}[]}
 type History={messages:{role:string,text:string,images?:Picture[]}[],more:boolean,active:boolean}
 function describe(text:string){
  if(text.includes('MODEL_CALL_FAILED'))return 'Harness 模型调用失败（'+(text.match(/模型 ([^ ]+) 调用失败/)?.[1]||'当前模型')+'）。请在 Harness 检查模型服务，消息已保留。'
@@ -175,7 +175,7 @@ export function useAgent(expanded:boolean){
  const openIcon=action('打开 Harness','M11 4H6.5A2.5 2.5 0 0 0 4 6.5v11A2.5 2.5 0 0 0 6.5 20h11a2.5 2.5 0 0 0 2.5-2.5V13M11 13l9-9m-5.5 0H20v5.5',launch)
  const diagnose=()=>run(async()=>{
   const v=await call<{float:string,harness:string,status:string,plugin:boolean,profile:boolean}>('diagnostics')
-  const status:Record<string,string>={ready:'已连接',offline:'等待连接',reload:'需重启 Harness',incompatible:'版本不兼容'}
+  const status:Record<string,string>={ready:'已连接',legacy:'已连接（兼容模式）',offline:'等待连接',reload:'需重启 Harness',incompatible:'版本不兼容'}
   showDetails(['Float  '+v.float,'Harness  '+(v.harness||'未识别'),'连接  '+(status[v.status]||'待检测'),'插件文件  '+(v.plugin?'已校验':'待修复'),'桌面配置  '+(v.profile?'已找到':'未找到')].join('\n'))
  })
  const maintain=(op:'repair'|'pickHarness')=>run(async()=>{
@@ -189,7 +189,7 @@ export function useAgent(expanded:boolean){
  {connection&&<div className="ag-error" role="status">{connection}<button onClick={()=>{setError('');refresh()}}>立即检查</button><button onClick={diagnose}>连接管理</button></div>}
  {!connection&&error&&<div className="ag-error">{error}<button aria-label="关闭提示" onClick={()=>setError('')}>×</button></div>}
  {!data?<div className="ag-center"><h3>正在连接 Agent</h3><p>自动检测安装位置和连接组件</p><button onClick={()=>maintain('pickHarness')}>选择 Harness 程序</button>{tools}</div>
- :permit?<div className="ag-center"><h3>绑定「{permit.name}」</h3><p>{permit.path}</p><p>允许本机 Float 窗口查看这个项目的会话、发送和停止任务。发送时遵循 Harness 当前的权限和审批设置；需要审批时请在 Harness 中操作。</p><label><input type="checkbox" checked={remember} onChange={e=>setRemember(e.target.checked)}/> 在本机记住此项目的绑定</label><button className="ag-gold" onClick={()=>run(async()=>{await call('enable',{project:permit.id,remember});setPermit(undefined);search('');if(!permit.sessions.length){const d=await call<Data>('list');setData(d);if(!d.projects.find(p=>p.id===permit.id)?.sessions.length)choose(permit.id)}})}>确认绑定</button><button onClick={()=>setPermit(undefined)}>取消</button></div>
+ :permit?<div className="ag-center"><h3>绑定「{permit.name}」</h3><p>{permit.path}</p><p>允许本机 Float 窗口查看这个项目的会话、发送和停止任务。发送时遵循 Harness 当前的权限和审批设置；需要审批时请在 Harness 中操作。</p>{data.protocolVersion===2?<label><input type="checkbox" checked={remember} onChange={e=>setRemember(e.target.checked)}/> 在本机记住此项目的绑定</label>:<small>本次绑定在 Harness 退出前有效。下次启动 Harness 后可记住绑定。</small>}<button className="ag-gold" onClick={()=>run(async()=>{await call('enable',{project:permit.id,remember:data.protocolVersion===2&&remember});setPermit(undefined);search('');if(!permit.sessions.length){const d=await call<Data>('list');setData(d);if(!d.projects.find(p=>p.id===permit.id)?.sessions.length)choose(permit.id)}})}>确认绑定</button><button onClick={()=>setPermit(undefined)}>取消</button></div>
  :drawer?<>
  <div className="ag-row ag-heading"><b>项目与会话</b><div className="ag-tools" role="group" aria-label="项目操作">
  {action('新建项目','M3.5 6.5A2 2 0 0 1 5.5 4.5H10l2.5 2.5h6a2 2 0 0 1 2 2v8.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2ZM9 13h6m-3-3v6',()=>run(async()=>{
@@ -231,7 +231,18 @@ export function useAgent(expanded:boolean){
  {below&&<button className="to-bottom" aria-label="回到底部" onClick={()=>{pin.current=false;sticky.current=true;const el=scroll.current;if(el)el.scrollTop=el.scrollHeight}}><ChevronDownIcon/></button>}
  </div>
  <footer className="composer-area">
- <ComposerFrame thinking={sending||running} replying={speaking}>
+ <ComposerFrame files={{project:project?.path||'',scope:key,reject:setError,accept:paths=>{
+   if(busy||!project?.enabled){setError('请等待项目就绪后再拖入文件');return}
+   setError('')
+   setTags(prev=>{
+     const next=[...(prev[key]||[])]
+     for(const name of paths){
+       const value=/\s/.test(name)?'@"'+name+'"':'@'+name
+       if(!next.some(t=>t.value===value))next.push({name,value})
+     }
+     return {...prev,[key]:next}
+   })
+ }}} thinking={sending||running} replying={speaking}>
  <Picker actions={<>
     <button className={'send-btn'+(hasText||!running?'':' stop')}
      aria-label={hasText?(running?'追加发送':'发送'):running?(confirmStop?'确认停止当前轮次':'停止'):'发送'}
@@ -246,7 +257,7 @@ export function useAgent(expanded:boolean){
     </button>
   </>} label={project?.name||"Agent"} project={pid} id={sid} draft={draft} refs={refs} busy={busy} ensure={ensure} send={send} update={(v,r)=>{setDrafts(d=>({...d,[key]:v}));setTags(t=>({...t,[key]:r}))}} >
   <button className="mode-pill icon-only" aria-label="打开 Harness" disabled={busy} onClick={launch}><ExternalIcon/></button>
-  <button className="mode-pill model-pill" aria-label="设置模型" title={selected?`${selected.label} · ${selected.source} · ${selected.model}`:'沿用当前会话的模型'} disabled={busy} onClick={settings}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round"><path d={chip}/></svg><span>{selected?.label||'沿用会话模型'}</span></button>
+  <button className="mode-pill model-pill" aria-pressed={!!selected||!!models} aria-label="设置模型" title={selected?`${selected.label} · ${selected.source} · ${selected.model}`:'沿用当前会话的模型'} disabled={busy} onClick={settings}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round"><path d={chip}/></svg><span>{selected?.label||'沿用会话模型'}</span></button>
   </Picker>
  </ComposerFrame>
  </footer></>}

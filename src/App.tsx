@@ -1,3 +1,4 @@
+import {Design} from "./Design"
 import {ComposerFrame,MessageItem,StreamingAnswer,AssistantRow,WhaleLogo,ExternalIcon,ChevronDownIcon,DeepThinkIcon,PaperclipIcon,UpIcon,StopIcon,FileIcon} from "./ChatUI"
 import {usePrompts,visibleText} from './Prompts'
 import './prompts.css'
@@ -76,6 +77,19 @@ export default function App() {
   const [unread, setUnread] = useState(false);
   const [nearBottom, setNearBottom] = useState(true);
   const agent = useAgent(expanded);
+  const [design,setDesign]=useState(false)
+  const [finished,finish]=useState(false)
+  const [more,setMore]=useState(false)
+  const menuRoot=useRef<HTMLDivElement>(null)
+  useEffect(()=>{
+    if(!more)return
+    const close=()=>setMore(false)
+    const outside=(e:PointerEvent)=>{if(!menuRoot.current?.contains(e.target as Node))close()}
+    if(!expanded)close()
+    document.addEventListener('pointerdown',outside,true)
+    window.addEventListener('blur',close)
+    return ()=>{document.removeEventListener('pointerdown',outside,true);window.removeEventListener('blur',close)}
+  },[more,expanded])
   const ownsOrb = directory.some(p=>p.id===panelId && p.orbOwner);
   const jobs = useProjects(ownsOrb && (agent.on || !expanded));
   const projectRows = agent.on || jobs.some(j=>j.status==="进行中") ? jobs : [];
@@ -83,6 +97,14 @@ export default function App() {
   const rowCount = projectRows.length+windowRows.length;
   const liveIds = jobs.filter(j=>j.status==="进行中").map(j=>j.id);
   if(chat.active) liveIds.push("web");
+  const wasBusy=useRef(false)
+  const working=liveIds.length>0
+  useEffect(()=>{
+    const complete=wasBusy.current&&!working&&(unread||jobs.some(j=>j.status==='已完成'))
+    wasBusy.current=working
+    finish(complete)
+    if(complete){const t=setTimeout(()=>finish(false),2600);return ()=>clearTimeout(t)}
+  },[working])
   const [query,setQuery]=useState("");
   const [convOpen, setConvOpen] = useState(false);
   const [convs, setConvs] = useState<ConversationItem[]>([]);
@@ -313,6 +335,8 @@ export default function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || !expandedRef.current) return;
+      if(more){setMore(false);return}
+      if(design){setDesign(false);return}
       if (agent.escape()) return;
       if (convOpenRef.current) {
         if (!convSwitchingRef.current) setConvOpen(false);
@@ -322,7 +346,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [convOpen,agent]);
+  }, [convOpen,agent,more,design]);
 
   // 多窗口同时展开时不能因焦点切换而自动收起；Esc 仍可收起当前窗口。
   const scrollToBottom = (smooth = false) => {
@@ -947,7 +971,7 @@ export default function App() {
             void handleExpand();
           }}
         >
-          <WhaleLogo size={96} status={mascotStatus} />
+          <WhaleLogo role={working?"working":finished?"done":"orb"} size={96} status={mascotStatus} />
           <GoldOrb ids={liveIds}/>
           {unread && <span className="orb-unread" />}
         </div>
@@ -958,17 +982,17 @@ export default function App() {
   return (
     <div className={`app${closing ? " closing" : ""}`}>
       <div className="panel">
-        {["top", "bottom"].map(edge => (
-          <div key={edge} className={`height-handle ${edge}`} onPointerDown={event => {
+        {["n","s","w","e","nw","ne","sw","se"].map(edge => (
+          <div key={edge} className={`resize-edge edge-${edge}`} onPointerDown={event => {
             if (event.button !== 0) return;
             event.preventDefault();
-            void invoke("resize_panel_height", { top: edge === "top" });
+            void invoke("resize_panel", {edge}).catch(e=>showToast(String(e),"error"));
           }} />
         ))}
-        <header className="titlebar" onPointerDown={onTitlebarPointerDown}>
+        <header className="titlebar" onClickCapture={e=>{if(!(e.target as Element).closest('.window-more'))setDesign(false)}} onPointerDown={onTitlebarPointerDown}>
           <div className="brand">
             <span className={`brand-logo ${connClass}`} aria-label={`连接状态：${connText}`}>
-              <WhaleLogo size={40} status={mascotStatus} />
+              <WhaleLogo size={35} status={mascotStatus} />
             </span>
             <div className="brand-actions">
               <button className="tbtn" aria-label="全新对话" onClick={() => void handleNewChat()}>
@@ -977,33 +1001,44 @@ export default function App() {
               <button className="tbtn" aria-label="新建对话弹窗" onClick={() => void handleCreatePanel()}>
                 <NewWindowIcon />
               </button>
-              <button className="tbtn" aria-label="全部悬浮窗均匀展开" onClick={() => void handleExpandAll()}>
-                <ExpandAllIcon />
-              </button>
-              <button className="tbtn" aria-label="全部悬浮窗均匀折叠" onClick={() => void handleCollapseAll()}>
-                <CollapseAllIcon />
-              </button>
             </div>
           </div>
           <div className="title-actions">
             <button className={'tbtn agent-toggle '+(agent.on?'active':'')} aria-pressed={agent.on} onClick={()=>{setConvOpen(false);agent.toggle()}} aria-label="Agent">
               <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <rect x="4.5" y="6.5" width="15" height="14" rx="4"/>
-                <path d="M12 6.5V3m-1 0h2M2.5 12v3m19-3v3M9 11v2m6-2v2m-5 3.4q2 1.4 4 0"/>
+                <rect x="2.5" y="7.5" width="19" height="13" rx="6.5"/>
+                <circle cx="12" cy="2.8" r="1.3"/><path d="M12 7V4m-4 9v1m8-1v1"/>
               </svg>
             </button>
             <button className="tbtn" aria-label={agent.on?"项目与会话":"对话历史"} onClick={agent.on?agent.show:handleOpenConversations}>
               <ListIcon />
             </button>
-            <button className="tbtn" aria-label="最小化为悬浮球" onClick={collapseAnimated}>
-              <MinusIcon />
-            </button>
+            <div ref={menuRoot} className="window-more" onPointerDown={e=>e.stopPropagation()}>
+              <button className="tbtn" aria-label="设置" aria-expanded={more} onClick={()=>setMore(!more)}>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 2h4l.7 2.6 2 .99 2.6-.8 2 3.45-1.9 2V14l1.9 1.8-2 3.45-2.6-.8-2 .99L14 22h-4l-.7-2.56-2-.99-2.6.8-2-3.45L4.6 14v-3.76l-1.9-2 2-3.45 2.6.8 2-.99Z"/><circle cx="12" cy="12" r="3.4"/></svg>
+              </button>
+              {more&&<div className="window-options" role="group" aria-label="窗口设置" onClick={()=>setMore(false)}>
+                <button onClick={()=>setDesign(true)}><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c2 0 2.5-1.5 1.6-3.1-1-1.8.3-3.3 2-3.3H18c5 0 4-11.6-6-11.6Z"/><circle cx="7" cy="11" r=".7"/><circle cx="11" cy="7.5" r=".7"/><circle cx="16" cy="9" r=".7"/></svg>形象设计</button>
+                <hr/>
+                <button onClick={()=>void invoke("resize_panel",{edge:"reset"}).catch(e=>showToast(String(e),"error"))}>
+                  <svg viewBox="0 0 24 24"><path d="M3 3l6 6M4 9h5V4m12-1-6 6m0-5v5h5M3 21l6-6m-5 0h5v5m12 1-6-6m0 5v-5h5"/></svg>默认尺寸
+                </button>
+                <button onClick={()=>void invoke("resize_panel",{edge:"reading"}).catch(e=>showToast(String(e),"error"))}>
+                  <svg viewBox="0 0 24 24"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg>阅读尺寸
+                </button>
+                <button onClick={collapseAnimated}><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M7 12h10"/></svg>收起本窗</button>
+                <hr/>
+                <button onClick={()=>void handleExpandAll()}><ExpandAllIcon/>平铺全部</button>
+                <button onClick={()=>void handleCollapseAll()}><CollapseAllIcon/>全部收起</button>
+              </div>}
+            </div>
             <button className="tbtn power" aria-label="关闭当前悬浮窗" onClick={() => void closePanel()}>
               <PowerIcon />
             </button>
           </div>
         </header>
 
+        {design&&<Design close={()=>setDesign(false)}/>}
         {agent.on?agent.view:<div style={{display:convOpen?"none":"contents"}}>
         <div className="messages-wrap">
           <div className="messages" ref={scrollRef} onScroll={onMessagesScroll} onWheel={readManually} onTouchMove={readManually} onPointerDown={e=>{if(e.target===e.currentTarget)readManually()}} onKeyDown={e=>{if(["PageUp","PageDown","Home","End","ArrowUp","ArrowDown"].includes(e.key))readManually()}}>
@@ -1084,7 +1119,13 @@ export default function App() {
             </div>
           )}
 
-          <ComposerFrame thinking={!!chat.active&&!chat.active.answer} replying={!!chat.active?.answer}>
+          <ComposerFrame files={{
+            accept: ([path])=>{
+              if(attachment&&attachment.path!==path){showToast("请先移除已有附件，再拖入新文件","error");return}
+              setAttachment({path,name:baseName(path)})
+            },
+            reject: message=>showToast(message,"error")
+          }} thinking={!!chat.active&&!chat.active.answer} replying={!!chat.active?.answer}>
             {prompts.bar(!!chat.active)}
             <textarea
               ref={taRef}
@@ -1126,7 +1167,7 @@ export default function App() {
               <div className="composer-right">
                 <button
                   className="icon-btn"
-                  aria-label="添加文档"
+                  aria-label="添加文档" aria-pressed={!!attachment}
                   onClick={() => void handlePickFile()}
                 >
                   <PaperclipIcon />
@@ -1279,23 +1320,16 @@ function ActiveMessage({ turn }: { turn: ActiveTurn }) {
 // ---------------------------------------------------------------- icons
 
 function NewWindowIcon() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <path d="M7 5V4a2 2 0 0 1 2-2h11a2 2 0 0 1 2 2v12l-3-2.5"/>
-      <path d="M2 21.5V9a2 2 0 0 1 2-2h10.5a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6Z"/>
-    </svg>
-  );
+  return <svg viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M15 9c0 3.5-3 6-6.8 6l-4 2 .9-3.3A5.6 5.6 0 0 1 2 9c0-3.3 3-6 6.5-6S15 5.7 15 9Z"/>
+    <path d="M16.6 8C20 8.6 22 11 22 14a6 6 0 0 1-3 5l.8 2.4-4-1.6a7 7 0 0 1-6.2-3"/>
+  </svg>
 }
 
 function NewChatIcon() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none">
-      <g stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M21 15a2 2 0 0 1-2 2H7.2L3.5 20.6V5a2 2 0 0 1 2-2h13.5a2 2 0 0 1 2 2Z" />
-        <path d="M12 7.2v6M9 10.2h6" />
-      </g>
-    </svg>
-  );
+  return <svg viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M22 11c0 4.7-4.4 8.5-10 8.5q-1.4 0-2.6-.3L4 21.5l1.3-4.2A8 8 0 0 1 2 11c0-4.7 4.4-8.5 10-8.5S22 6.3 22 11ZM9 11h6m-3-3v6"/>
+  </svg>
 }
 
 function ExpandAllIcon() {
@@ -1329,13 +1363,7 @@ function PlusIcon() {
   );
 }
 
-function MinusIcon() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-      <path d="M5 12h14" />
-    </svg>
-  );
-}
+
 
 function PulseIcon() {
   return (

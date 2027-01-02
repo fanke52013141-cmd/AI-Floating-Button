@@ -1,0 +1,22 @@
+.theme-picker{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.theme-picker strong{margin-right:auto}
+.theme-picker button[aria-pressed]{padding:0;width:21px;height:21px;border-radius:50%;cursor:pointer;border:1px solid #0001}
+[data-custom-theme]{
+ --wash:color-mix(in srgb,var(--accent) 7%,white);
+ --soft:color-mix(in srgb,var(--accent) 22%,white);
+ --active:color-mix(in srgb,var(--accent) 40%,white);
+ --edge:color-mix(in srgb,var(--accent) 70%,#aaa);
+}
+[data-custom-theme] .panel,[data-custom-theme] .ip-page,[data-custom-theme] .window-options,
+[data-custom-theme] :is(.pick-panel,.pt-dialog,.model-menu,.txt-layer){background:var(--wash)}
+[data-custom-theme] .panel .titlebar,[data-custom-theme] .ip-poses,
+[data-custom-theme] .ip-page button:not(header button,.ip-head button,.ip-reset,.palette-toggle,.cream-box button,.pose-btn),
+[data-custom-theme] .window-options button:is(:hover,:focus-visible){background:var(--soft);border-color:var(--edge)}
+[data-custom-theme] .panel .msg.user,[data-custom-theme] .ip-page footer .ip-row button,
+[data-custom-theme] .panel .composer :is(.mode-pill,.icon-btn):is(.on,[aria-pressed=true]):not(:disabled),
+[data-custom-theme] .panel .titlebar button:is(:hover,.on,[aria-expanded=true]){
+ background:var(--active);box-shadow:none
+}
+[data-custom-theme] .panel .composer,[data-custom-theme] .ip-page input[type=text],
+[data-custom-theme] .window-options{border-color:var(--edge)}
+[data-custom-theme] .panel .composer .send-btn:not(.stop){background:color-mix(in srgb,var(--accent) 85%,#444)}

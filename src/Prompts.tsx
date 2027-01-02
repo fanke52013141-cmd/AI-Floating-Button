@@ -132,7 +132,7 @@ export function usePrompts(input:RefObject<HTMLTextAreaElement|null>,draft:strin
  }
  useEffect(()=>{if(token)input.current?.parentElement?.querySelector('.pt-menu .chosen')?.scrollIntoView({block:'nearest'})},[token,pos])
  const button=(busy:boolean)=><button className={'mode-pill icon-only'+(active?' on':'')} aria-label="提示词" aria-pressed={!!active} disabled={busy} onClick={()=>open()}>
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8M8 9h3m-3 4h8m-8 4h5M18 2q0 4-4 4 4 0 4 4 0-4 4-4-4 0-4-4Z"/></svg>
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round"><path d="M5 2.5h9l5 5v14H5zM14 3v5h5M8 12h8m-8 4h8"/></svg>
  </button>
  const bar=(busy:boolean)=><>
  {active&&<div className="pt-chip"><button disabled={busy} onClick={()=>open()}>@{active.name}</button><span>{count%12===0?'本次附加':'再发 '+(12-count%12)+' 条后附加'}</span><button aria-label="停用提示词" disabled={busy} onClick={()=>choose()}>×</button></div>}

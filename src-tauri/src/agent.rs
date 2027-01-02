@@ -75,6 +75,15 @@ pub async fn agent_call(app:AppHandle,window:WebviewWindow,mut q:Value)->Result<
 mod tests {
  use super::*;
  #[test]
+ #[ignore = "read-only check against local Harness"]
+ fn live_catalog(){
+ let v=rpc(json!({"op":"list"})).unwrap();
+ assert!(v["projects"].is_array() && v["rows"].is_array() && v["agentSettings"]==true);
+ println!("protocol: {}, projects: {}",v["protocolVersion"],v["projects"].as_array().unwrap().len());
+ let models=rpc(json!({"op":"models"})).unwrap();
+ println!("models: {}",models.as_array().unwrap().len());
+ }
+ #[test]
  #[ignore = "requires isolated QA desktop"] fn live_qa(){
  let v=rpc(json!({"op":"list"})).unwrap();
  let w=v["projects"].as_array().unwrap().iter().find(|w|w["name"]=="qa" && w["path"].as_str().unwrap().contains("floatQA-")).unwrap();
